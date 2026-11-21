@@ -131,7 +131,7 @@ export function normalizePcInstallDiagnostics(raw) {
   } : null;
   const report = record(raw.user_runner_sync) ? raw.user_runner_sync : null;
   const rawCode = text(report?.code, 64);
-  const sync = report && /^(?:user_runner_[a-z_]{3,55}|approved_job_requeued|awaiting_user_login|no_prior_approved_job|updater_upgrade_only)$/.test(rawCode ?? "") ? {
+  const sync = report && /^(?:user_runner_[a-z_]{3,55}|approved_job_requeued|awaiting_user_login|no_prior_approved_job|updater_upgrade_only|diagnostic_only)$/.test(rawCode ?? "") ? {
     code: rawCode,
     version: /^0\.18\.[1-9][0-9]{0,3}$/.test(report.version ?? "") ? report.version : null,
     at: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(report.at ?? "") ? report.at : null,
@@ -153,6 +153,18 @@ export function normalizePcInstallDiagnostics(raw) {
       version: registration.version, at: reportTime(registration.at), status: registration.status,
       code: /^updater_oneshot_[a-z_]{3,55}$/.test(registration.code ?? "") ? registration.code : null,
     } : null;
+  const receiptProbe = record(raw.updater_receipt_probe) ? raw.updater_receipt_probe : null;
+  const receiptStates = new Set(["unknown", "readable_valid", "invalid_schema", "unreadable_or_invalid", "untrusted_or_size", "missing", "unavailable"]);
+  const safeReceiptState = state => receiptStates.has(state) ? state : "unknown";
+  const boundedReceiptProbe = receiptProbe ? {
+    registration: safeReceiptState(receiptProbe.registration), completion: safeReceiptState(receiptProbe.completion),
+  } : null;
+  const rawOneShotTask = record(raw.updater_oneshot_task) ? raw.updater_oneshot_task : null;
+  const taskStates = new Set(["Ready", "Running", "Queued", "Disabled", "not_found", "unavailable", "unknown"]);
+  const oneShotTask = rawOneShotTask ? {
+    state: taskStates.has(rawOneShotTask.state) ? rawOneShotTask.state : "unknown",
+    last_result: integer(rawOneShotTask.last_result, 0xFFFFFFFF),
+  } : null;
   const systemEventState = ["found", "none", "unavailable"].includes(systemReport?.task_events) ? systemReport.task_events : "unknown";
   const userAi = record(systemReport?.local_ai) ? systemReport.local_ai : null;
   const aiState = ["observed", "missing", "unavailable"].includes(userAi?.state) ? userAi.state : "unknown";
@@ -196,6 +208,8 @@ export function normalizePcInstallDiagnostics(raw) {
     updater_status: updater,
     updater_upgrade: upgradeStatus,
     updater_upgrade_registration: registrationStatus,
+    updater_receipt_probe: boundedReceiptProbe,
+    updater_oneshot_task: oneShotTask,
     user_runner_sync: sync,
     system_task_diagnostic: systemDiag,
     strata_processes: running, strata_user_scope: "unknown_in_service_context",

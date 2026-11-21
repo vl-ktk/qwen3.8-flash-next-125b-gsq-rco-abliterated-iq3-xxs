@@ -179,6 +179,23 @@ test("one-shot SYSTEM updater rotation receipt exposes only bounded result", () 
     updater_upgrade_registration: { version: "bad", at: "unverified", status: "scheduled" } }).updater_upgrade_registration, null);
 });
 
+test("fixed one-shot task and two receipt probes cannot disclose paths, errors or other jobs", () => {
+  const report = normalizePcInstallDiagnostics({ ...raw.pc_install_diagnostics,
+    user_runner_sync: { code: "diagnostic_only", version: "0.18.37", at: "2026-11-21T21:00:00.000Z" },
+    updater_receipt_probe: { registration: "missing", completion: "unreadable_or_invalid", path: "C:\\PRIVATE" },
+    updater_oneshot_task: { state: "not_found", last_result: 1, task_name: "PRIVATE_TASK", command: "PRIVATE_COMMAND" },
+  });
+  assert.equal(report.user_runner_sync.code, "diagnostic_only");
+  assert.deepEqual(report.updater_receipt_probe, { registration: "missing", completion: "unreadable_or_invalid" });
+  assert.deepEqual(report.updater_oneshot_task, { state: "not_found", last_result: 1 });
+  assert.doesNotMatch(JSON.stringify(report), /PRIVATE/);
+  const invalid = normalizePcInstallDiagnostics({ ...raw.pc_install_diagnostics,
+    updater_receipt_probe: { registration: "C:\\SECRET", completion: "unexpected" },
+    updater_oneshot_task: { state: "C:\\SECRET", last_result: -1 } });
+  assert.deepEqual(invalid.updater_receipt_probe, { registration: "unknown", completion: "unknown" });
+  assert.deepEqual(invalid.updater_oneshot_task, { state: "unknown", last_result: null });
+});
+
 test("PC performance advisor is read-only, reports RAM/VRAM pressure and refuses fictitious cleanups", async () => {
   const ok = normalize();
   const expected = buildPcPerformanceRecommendations(ok);
@@ -334,8 +351,8 @@ test("new diagnostic MCP tools accept only empty objects, compose fixed queries 
   assert.equal(report.status, "needs_action");
   assert.equal(report.mode, "read_only_no_installation");
   assert.deepEqual(Object.keys(report.evidence), ["full_audit", "gpu_audit", "storage_audit", "memory_audit", "install_diagnostics"]);
-  assert.equal(calls.length, 14);
-  assert.ok(calls.every(({ name, args }) => (Object.hasOwn(raw, name) || ["pc_storage_mapping", "pc_user_task_status"].includes(name)) && Object.keys(args).length === 0));
+  assert.equal(calls.length, 16);
+  assert.ok(calls.every(({ name, args }) => (Object.hasOwn(raw, name) || ["pc_storage_mapping", "pc_user_task_status", "pc_oneshot_task_status"].includes(name)) && Object.keys(args).length === 0));
   await assert.rejects(() => registry.call("pc_readiness_report", { install: true }), /invalid_arguments/);
   const broken = createWindowsToolRegistry({ runWindowsQuery: async name => name === "pc_gpu_audit" ? Promise.reject(Error("SECRET")) : raw[name], readNvidia: async () => gpuRaw });
   const missing = await broken.call("pc_readiness_report", {});
