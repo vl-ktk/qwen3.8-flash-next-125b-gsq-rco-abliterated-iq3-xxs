@@ -179,6 +179,23 @@ test("one-shot SYSTEM updater rotation receipt exposes only bounded result", () 
     updater_upgrade_registration: { version: "bad", at: "unverified", status: "scheduled" } }).updater_upgrade_registration, null);
 });
 
+test("fixed one-shot task and two receipt probes cannot disclose paths, errors or other jobs", () => {
+  const report = normalizePcInstallDiagnostics({ ...raw.pc_install_diagnostics,
+    user_runner_sync: { code: "diagnostic_only", version: "0.18.37", at: "2026-11-21T21:00:00.000Z" },
+    updater_receipt_probe: { registration: "missing", completion: "unreadable_or_invalid", path: "C:\\PRIVATE" },
+    updater_oneshot_task: { state: "not_found", last_result: 1, task_name: "PRIVATE_TASK", command: "PRIVATE_COMMAND" },
+  });
+  assert.equal(report.user_runner_sync.code, "diagnostic_only");
+  assert.deepEqual(report.updater_receipt_probe, { registration: "missing", completion: "unreadable_or_invalid" });
+  assert.deepEqual(report.updater_oneshot_task, { state: "not_found", last_result: 1 });
+  assert.doesNotMatch(JSON.stringify(report), /PRIVATE/);
+  const invalid = normalizePcInstallDiagnostics({ ...raw.pc_install_diagnostics,
+    updater_receipt_probe: { registration: "C:\\SECRET", completion: "unexpected" },
+    updater_oneshot_task: { state: "C:\\SECRET", last_result: -1 } });
+  assert.deepEqual(invalid.updater_receipt_probe, { registration: "unknown", completion: "unknown" });
+  assert.deepEqual(invalid.updater_oneshot_task, { state: "unknown", last_result: null });
+});
+
 test("PC performance advisor is read-only, reports RAM/VRAM pressure and refuses fictitious cleanups", async () => {
   const ok = normalize();
   const expected = buildPcPerformanceRecommendations(ok);

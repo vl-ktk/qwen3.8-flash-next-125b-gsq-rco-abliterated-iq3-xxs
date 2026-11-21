@@ -342,11 +342,49 @@ try {
     }
   }
 } catch {}
+$updaterReceiptProbe = [ordered]@{ registration='unknown'; completion='unknown' }
+function Test-KTKFixedUpgradeReceipt([string]$Name) {
+  # Two hardcoded KTK-owned filenames only. No caller-provided paths or logs.
+  $file = Join-Path $env:ProgramData ('KTK\\Updater\\public\\' + $Name)
+  try {
+    $item = Get-Item -LiteralPath $file -ErrorAction Stop
+    if (-not $item.PSIsContainer -and $item.Length -gt 0 -and $item.Length -le 2048 -and
+        ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) {
+      try {
+        $value = Get-Content -LiteralPath $file -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        if ($value.schema -eq 1 -and $value.version -cmatch '^0\\.18\\.[1-9][0-9]{0,3}$' -and
+            $value.status -in @('attempted','scheduled','started','failed','upgraded')) { return 'readable_valid' }
+        return 'invalid_schema'
+      } catch { return 'unreadable_or_invalid' }
+    }
+    return 'untrusted_or_size'
+  } catch {
+    if ([string]$_.FullyQualifiedErrorId -match 'PathNotFound|ItemNotFound|NoMatching') { return 'missing' }
+    return 'unavailable'
+  }
+}
+$updaterReceiptProbe.registration = Test-KTKFixedUpgradeReceipt 'updater-upgrade-registration.json'
+$updaterReceiptProbe.completion = Test-KTKFixedUpgradeReceipt 'updater-upgrade.json'
+$updaterOneShotTask = [ordered]@{ state='unknown'; last_result=$null }
+try {
+  $task = Get-ScheduledTask -TaskName 'KTKQwenUpdaterUpgradeOnce036' -TaskPath '\\' -ErrorAction Stop
+  $taskState = [string]$task.State
+  $updaterOneShotTask.state = $(if ($taskState -in @('Ready','Running','Queued','Disabled')) { $taskState } else { 'unavailable' })
+  try {
+    $info = Get-ScheduledTaskInfo -TaskName 'KTKQwenUpdaterUpgradeOnce036' -TaskPath '\\' -ErrorAction Stop
+    $updaterOneShotTask.last_result = [long]$info.LastTaskResult
+  } catch {}
+} catch {
+  if ([string]$_.FullyQualifiedErrorId -match 'NoMatchingMSFT_ScheduledTaskObjectsFound|ObjectNotFound') {
+    $updaterOneShotTask.state = 'not_found'
+  } else { $updaterOneShotTask.state = 'unavailable' }
+}
 [pscustomobject]@{ services=$services; pending_reboot=$pending; pending_reboot_sources=$pendingSources
   mcp_directory_exists=$mcpDirectory; cuda_driver_dll_present=$cudaDriverDll
   strata_processes=$strataProcesses; updater_status=$updaterStatus; user_runner_sync=$runnerSync
   system_task_diagnostic=$systemTaskDiag; updater_upgrade=$updaterUpgrade
-  updater_upgrade_registration=$updaterUpgradeRegistration } |
+  updater_upgrade_registration=$updaterUpgradeRegistration
+  updater_receipt_probe=$updaterReceiptProbe; updater_oneshot_task=$updaterOneShotTask } |
   ConvertTo-Json -Depth 5 -Compress
 `,
   // Task Scheduler may block for tens of seconds on some Windows machines.

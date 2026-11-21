@@ -268,7 +268,9 @@ test("PowerShell privileged update uses SYSTEM gate and packaged maintenance, ne
   assert.match(unified, /KTKQwenUserUpdater/);
   assert.match(unified, /Sync-KTKUserRunner\.ps1/);
   assert.match(unified, /\$updaterUpgradeOnly = \$Version -in @\('0\.18\.34','0\.18\.35','0\.18\.36'\)/);
-  assert.match(unified, /if \(-not \$updaterUpgradeOnly\) \{ try \{/);
+  assert.match(unified, /\$diagnosticOnly = \$Version -ceq '0\.18\.37'/);
+  assert.match(unified, /if \(\$updaterUpgradeOnly -or \$diagnosticOnly\) \{ \$doLocalAI = \$false \}/);
+  assert.match(unified, /if \(-not \(\$updaterUpgradeOnly -or \$diagnosticOnly\)\) \{ try \{/);
   assert.match(unified, /Upgrade-KTKUpdaterOnce\.ps1'\) -Version \$Version -Schedule/);
   assert.match(unified, /updater-upgrade-registration\.json/);
   assert.match(unified, /if \(\$Version -ceq '0\.18\.36'\) \{ Write-KTKUpgradeRegistration \$upgradeRegistration \}/);

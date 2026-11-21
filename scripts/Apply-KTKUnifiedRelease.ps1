@@ -11,6 +11,9 @@ if ($Version -cnotmatch '^0\.18\.[1-9][0-9]{0,3}$') { throw 'unified_update_vers
 # One explicitly approved service-only rotation in 0.18.34/0.18.35. Never enqueue
 # another original-user download, even if an older opt-in marker exists.
 $updaterUpgradeOnly = $Version -in @('0.18.34','0.18.35','0.18.36')
+# Diagnostic-only release: update MCP's fixed read-only queries while leaving
+# the resident updater, Task Scheduler and approved user/model job untouched.
+$diagnosticOnly = $Version -ceq '0.18.37'
 # The already-installed 0.18.12 updater launches PowerShell with an explicit
 # limited environment and no PATH. Repair native command lookup INSIDE the
 # verified payload so a remote 0.18.12 -> 0.18.16 update can find sc.exe,
@@ -53,7 +56,7 @@ if (Test-Path -LiteralPath $optInFile) {
         Write-Output 'KTK_LOCAL_AI_OPT_IN_IGNORED_MCP_ONLY'
     }
 }
-if ($updaterUpgradeOnly) { $doLocalAI = $false }
+if ($updaterUpgradeOnly -or $diagnosticOnly) { $doLocalAI = $false }
 if ($doLocalAI) {
 # An untrusted/missing original-user task cannot perform model work, but does
 # not prevent the independently authorized MCP-only update.
@@ -153,8 +156,8 @@ if ($Version -ceq '0.18.36') { Write-KTKUpgradeRegistration $upgradeRegistration
 # user-owned KTK entrypoint. Update only its three fixed audited scripts from
 # this already verified release, then re-run the SAME approved job attempt.
 # Failure never rolls back the independently healthy MCP-only upgrade.
-$runnerCode = $(if ($updaterUpgradeOnly) { 'updater_upgrade_only' } else { 'user_runner_unknown' })
-if (-not $updaterUpgradeOnly) { try {
+$runnerCode = $(if ($updaterUpgradeOnly) { 'updater_upgrade_only' } elseif ($diagnosticOnly) { 'diagnostic_only' } else { 'user_runner_unknown' })
+if (-not ($updaterUpgradeOnly -or $diagnosticOnly)) { try {
     $runnerOutput = @(& (Join-Path $PackagePath 'Sync-KTKUserRunner.ps1') -PackagePath $PackagePath -Version $Version)
     if ($runnerOutput -contains 'KTK_LOCAL_AI_APPROVED_JOB_REQUEUED') { $runnerCode = 'approved_job_requeued' }
     elseif ($runnerOutput -contains 'KTK_LOCAL_AI_AWAITS_USER_LOGIN') { $runnerCode = 'awaiting_user_login' }

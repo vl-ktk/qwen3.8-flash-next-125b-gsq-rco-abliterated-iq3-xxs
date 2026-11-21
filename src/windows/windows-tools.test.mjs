@@ -155,6 +155,9 @@ test("MCP reads only the fixed KTK SYSTEM task receipt and sanitizes all fields"
   assert.match(source, /KTK\\Updater\\public\\user-task-diagnostic\.json/);
   assert.match(source, /KTK\\Updater\\public\\updater-upgrade\.json/);
   assert.match(source, /KTK\\Updater\\public\\updater-upgrade-registration\.json/);
+  assert.match(source, /KTKQwenUpdaterUpgradeOnce036/);
+  assert.match(source, /Get-ScheduledTaskInfo -TaskName 'KTKQwenUpdaterUpgradeOnce036'/);
+  assert.match(source, /Test-KTKFixedUpgradeReceipt/);
   assert.match(source, /ReparsePoint/);
   assert.match(source, /local_ai=\$receipt\.local_ai/);
   const tools = createWindowsToolRegistry({ runWindowsQuery: async name => name === "pc_user_task_status" ?
@@ -166,7 +169,9 @@ test("MCP reads only the fixed KTK SYSTEM task receipt and sanitizes all fields"
         at: "2026-11-21T19:03:00.000Z", phase: "repairable", code: "local_ai_user_file_missing",
         file: "C:\\PRIVATE_LOCAL_PATH" }, message: "PRIVATE_FILE C:\\private" },
       updater_upgrade: { version: "0.18.34", status: "upgraded", at: "2026-11-21T20:10:00.000Z", file: "PRIVATE_FILE" },
-      updater_upgrade_registration: { version: "0.18.35", status: "scheduled", at: "2026-11-21T20:09:00.000Z", file: "PRIVATE_FILE" } } });
+      updater_upgrade_registration: { version: "0.18.35", status: "scheduled", at: "2026-11-21T20:09:00.000Z", file: "PRIVATE_FILE" },
+      updater_receipt_probe: { registration: "missing", completion: "missing", private: "PRIVATE_FILE" },
+      updater_oneshot_task: { state: "not_found", last_result: 1, private: "PRIVATE_FILE" } } });
   const result = await tools.call("pc_install_diagnostics", {});
   assert.equal(result.system_task_diagnostic.task_entry_present, false);
   assert.equal(result.system_task_diagnostic.task_events, "none");
@@ -174,6 +179,8 @@ test("MCP reads only the fixed KTK SYSTEM task receipt and sanitizes all fields"
   assert.equal(result.system_task_diagnostic.local_ai.code, "local_ai_user_file_missing");
   assert.equal(result.updater_upgrade.status, "upgraded");
   assert.equal(result.updater_upgrade_registration.status, "scheduled");
+  assert.equal(result.updater_receipt_probe.registration, "missing");
+  assert.equal(result.updater_oneshot_task.state, "not_found");
   assert.doesNotMatch(JSON.stringify(result), /PRIVATE_FILE|private|PRIVATE_LOCAL_PATH/);
 });
 
