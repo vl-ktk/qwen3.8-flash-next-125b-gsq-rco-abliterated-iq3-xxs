@@ -97,6 +97,19 @@ try {
 $os = Get-CimInstance -ClassName Win32_OperatingSystem
 $cpu = Get-CimInstance -ClassName Win32_Processor | Select-Object -First 1
 $machine = Get-CimInstance -ClassName Win32_ComputerSystem
+$installedRam = $null
+try {
+  $ramModules = @(Get-CimInstance -ClassName Win32_PhysicalMemory -ErrorAction Stop)
+  if ($ramModules.Count -gt 0 -and $ramModules.Count -le 32) {
+    $installedRam = [decimal]0
+    foreach ($module in $ramModules) {
+      $capacity = [decimal]$module.Capacity
+      if ($capacity -le 0) { throw 'invalid_module_capacity' }
+      $installedRam += $capacity
+    }
+    $installedRam = [int64]$installedRam
+  }
+} catch { $installedRam = $null }
 $sessionZero = [System.Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = New-Object Security.Principal.WindowsPrincipal($identity)
@@ -104,6 +117,7 @@ $principal = New-Object Security.Principal.WindowsPrincipal($identity)
   os = $os.Caption; os_version = $os.Version; architecture = $os.OSArchitecture
   processor = $cpu.Name; cores = $cpu.NumberOfCores; threads = $cpu.NumberOfLogicalProcessors
   ram_total_bytes = $machine.TotalPhysicalMemory
+  ram_installed_bytes = $installedRam
   ram_free_bytes = ([int64]$os.FreePhysicalMemory * 1024)
   session_zero = $sessionZero
   admin_token = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -141,27 +155,47 @@ $running = @(Get-Process -Name 'strata','strata-server' -ErrorAction SilentlyCon
 $os = Get-CimInstance Win32_OperatingSystem
 $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
 $machine = Get-CimInstance Win32_ComputerSystem
+$installedRam = $null
+try {
+  $ramModules = @(Get-CimInstance -ClassName Win32_PhysicalMemory -ErrorAction Stop)
+  if ($ramModules.Count -gt 0 -and $ramModules.Count -le 32) {
+    $installedRam = [decimal]0
+    foreach ($module in $ramModules) {
+      $capacity = [decimal]$module.Capacity
+      if ($capacity -le 0) { throw 'invalid_module_capacity' }
+      $installedRam += $capacity
+    }
+    $installedRam = [int64]$installedRam
+  }
+} catch { $installedRam = $null }
 $memory = $null
 try { $memory = Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory -ErrorAction Stop } catch {}
 $pagefiles = @()
 try { $pagefiles = @(Get-CimInstance Win32_PageFileUsage -ErrorAction Stop | Select-Object -First 8 |
   ForEach-Object { [pscustomobject]@{ allocated_mb=$_.AllocatedBaseSize; used_mb=$_.CurrentUsage } }) } catch {}
 $pending = $null
+$pendingSources = @()
 try {
-  $pending = (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\RebootPending') -or
-    (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update\\RebootRequired')
+  if (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\RebootPending') {
+    $pendingSources += 'component_based_servicing'
+  }
+  if (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update\\RebootRequired') {
+    $pendingSources += 'windows_update'
+  }
   $rename = (Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue)
-  if ($null -ne $rename) { $pending = $true }
-} catch { $pending = $null }
+  if ($null -ne $rename) { $pendingSources += 'pending_file_rename' }
+  $pending = $pendingSources.Count -gt 0
+} catch { $pending = $null; $pendingSources = @() }
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = New-Object Security.Principal.WindowsPrincipal($identity)
 [pscustomobject]@{
   os=$os.Caption; os_version=$os.Version; os_build=$os.BuildNumber; architecture=$os.OSArchitecture
   processor=$cpu.Name; cores=$cpu.NumberOfCores; threads=$cpu.NumberOfLogicalProcessors
   ram_total_bytes=$machine.TotalPhysicalMemory; ram_free_bytes=([int64]$os.FreePhysicalMemory * 1024)
+  ram_installed_bytes=$installedRam
   committed_bytes=$(if ($memory) { $memory.CommittedBytes } else { $null })
   commit_limit_bytes=$(if ($memory) { $memory.CommitLimit } else { $null })
-  pagefiles=$pagefiles; pending_reboot=$pending
+  pagefiles=$pagefiles; pending_reboot=$pending; pending_reboot_sources=$pendingSources
   session_zero=([System.Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0)
   admin_token=$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 } | ConvertTo-Json -Depth 5 -Compress
@@ -219,12 +253,18 @@ $services = @($names | ForEach-Object {
     start_type=$service.StartType.ToString() } }
 })
 $pending = $null
+$pendingSources = @()
 try {
-  $pending = (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\RebootPending') -or
-    (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update\\RebootRequired')
+  if (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\RebootPending') {
+    $pendingSources += 'component_based_servicing'
+  }
+  if (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update\\RebootRequired') {
+    $pendingSources += 'windows_update'
+  }
   $rename = Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue
-  if ($null -ne $rename) { $pending = $true }
-} catch { $pending = $null }
+  if ($null -ne $rename) { $pendingSources += 'pending_file_rename' }
+  $pending = $pendingSources.Count -gt 0
+} catch { $pending = $null; $pendingSources = @() }
 $mcpDirectory = $null
 $cudaDriverDll = $null
 try {
@@ -242,7 +282,7 @@ try {
     $updaterStatus = [pscustomobject]@{ status=$state.status; version=$state.version; code=$state.code }
   }
 } catch {}
-[pscustomobject]@{ services=$services; pending_reboot=$pending
+[pscustomobject]@{ services=$services; pending_reboot=$pending; pending_reboot_sources=$pendingSources
   mcp_directory_exists=$mcpDirectory; cuda_driver_dll_present=$cudaDriverDll
   strata_processes=$strataProcesses; updater_status=$updaterStatus } |
   ConvertTo-Json -Depth 5 -Compress

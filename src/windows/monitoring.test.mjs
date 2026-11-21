@@ -37,6 +37,14 @@ test("NVIDIA absent counters stay null, multiple GPUs allowed, never fabricate t
   assert.equal(b.temperature_c, 0);
 });
 
+test("minimal NVIDIA identity output can verify VRAM without inventing telemetry", () => {
+  const [gpu] = parseNvidiaSmiOutput("0, NVIDIA GeForce RTX 3090 Ti, 610.88, 24564", { identityOnly: true });
+  assert.equal(gpu.vram_total_bytes, 24564 * MIB);
+  assert.equal(gpu.vram_used_bytes, null);
+  assert.equal(gpu.utilization_percent, null);
+  assert.equal(gpu.temperature_c, null);
+});
+
 test("NVIDIA parser rejects missing fields, bad identifiers, duplicate indices and oversized output", () => {
   for (const bad of ["", "0,RTX", "not-int, GPU, 1, 1, 1, 1, 1", "0, GPU, 1, 1, 1, 1, 1\n0, GPU, 1, 1, 1, 1, 1", '0, "GPU, 1, 1, 1, 1, 1', "x".repeat(16385)]) {
     assert.throws(() => parseNvidiaSmiOutput(bad), /invalid_gpu_output/);
@@ -60,9 +68,32 @@ test("NVIDIA executable is selected from restricted Windows paths and invoked wi
   assert.equal(call.file, "C:\\Windows\\System32\\nvidia-smi.exe");
   assert.deepEqual(call.args, ["--query-gpu=index,name,driver_version,utilization.gpu,memory.total,memory.used,temperature.gpu", "--format=csv,noheader,nounits"]);
   assert.equal(call.options.shell, false);
-  assert.equal(call.options.timeout, 5000);
+  assert.equal(call.options.timeout, 8000);
   assert.equal(call.options.maxBuffer, 16384);
-  assert.deepEqual(Object.keys(call.options.env).sort(), ["SystemRoot", "WINDIR"]);
+  assert.deepEqual(Object.keys(call.options.env).sort(), ["SystemRoot", "WINDIR", "PATH"].sort());
+  assert.equal(call.options.env.PATH, "C:\\Windows\\System32;C:\\Windows");
+});
+
+test("unsupported NVIDIA optional counter falls back to fixed identity-only query", async () => {
+  const queries = [];
+  const result = await queryNvidiaGpus({
+    platform: "win32", exists: async () => ({ isFile: () => true }),
+    invoke: async (_file, args) => {
+      queries.push(args[0]);
+      if (queries.length === 1) throw Object.assign(Error("PRIVATE stderr"), { code: 1 });
+      return { stdout: "0, NVIDIA GeForce RTX 3090 Ti, 610.88, 24564" };
+    },
+  });
+  assert.equal(result.status, "ok");
+  assert.equal(result.source, "nvidia-smi-basic");
+  assert.equal(result.telemetry_status, "unavailable");
+  assert.equal(result.gpus[0].vram_total_bytes, 24564 * MIB);
+  assert.equal(result.gpus[0].vram_used_bytes, null);
+  assert.deepEqual(queries, [
+    "--query-gpu=index,name,driver_version,utilization.gpu,memory.total,memory.used,temperature.gpu",
+    "--query-gpu=index,name,driver_version,memory.total",
+  ]);
+  assert.doesNotMatch(JSON.stringify(result), /PRIVATE/);
 });
 
 test("NVIDIA unavailable is explicit for wrong platform, absent driver, command failure and malformed data", async () => {
@@ -71,6 +102,11 @@ test("NVIDIA unavailable is explicit for wrong platform, absent driver, command 
   assert.deepEqual(await queryNvidiaGpus(base), { status: "unavailable", reason: "nvidia_smi_not_found", gpus: [] });
   const present = { platform: "win32", exists: async () => ({ isFile: () => true }) };
   assert.equal((await queryNvidiaGpus({ ...present, invoke: async () => { throw Error("driver error secret"); } })).reason, "nvidia_smi_failed");
+  assert.equal((await queryNvidiaGpus({ ...present, invoke: async () => { throw Object.assign(Error("secret"), { killed: true }); } })).reason, "nvidia_smi_timeout");
+  assert.equal((await queryNvidiaGpus({ ...present, invoke: async () => { throw Object.assign(Error("secret"), { code: "EACCES" }); } })).reason, "nvidia_smi_access_denied");
+  const failed = await queryNvidiaGpus({ ...present, invoke: async () => { throw Object.assign(Error("driver secret"), { code: 1 }); } });
+  assert.equal(failed.reason, "nvidia_smi_nonzero_exit");
+  assert.doesNotMatch(JSON.stringify(failed), /secret/);
   assert.equal((await queryNvidiaGpus({ ...present, invoke: async () => ({ stdout: "bad data" }) })).reason, "invalid_gpu_output");
 });
 

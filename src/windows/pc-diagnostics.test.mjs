@@ -9,9 +9,9 @@ const gpuRaw = { status: "ok", gpus: [{ index: 0, name: "NVIDIA GeForce RTX 3090
   vram_total_bytes: 24 * GIB, vram_used_bytes: 2 * GIB, temperature_c: 59, utilization_percent: 10 }] };
 const raw = {
   pc_full_audit: { os: "Microsoft Windows 11 Pro", os_version: "10.0.26100", os_build: "26100", architecture: "64-bit",
-    processor: "Intel Core i9-12900K", cores: 16, threads: 24, ram_total_bytes: 64 * GIB, ram_free_bytes: 45 * GIB,
+    processor: "Intel Core i9-12900K", cores: 16, threads: 24, ram_total_bytes: 64 * GIB, ram_installed_bytes: 64 * GIB, ram_free_bytes: 45 * GIB,
     committed_bytes: 26 * GIB, commit_limit_bytes: 100 * GIB, pagefiles: [{ allocated_mb: 8192, used_mb: 1024 }],
-    pending_reboot: false, session_zero: true, admin_token: false },
+    pending_reboot: false, pending_reboot_sources: [], session_zero: true, admin_token: false },
   pc_gpu_audit: { display_drivers: [{ name: "NVIDIA GeForce RTX 3090 Ti", driver_version: "32.0.15", signed: null }] },
   pc_storage_audit: { volumes: [
     { drive: "C:", total_bytes: 500 * GIB, free_bytes: 40 * GIB, filesystem: "NTFS", mapping_verified: true,
@@ -22,7 +22,7 @@ const raw = {
   pc_memory_audit: { ram_total_bytes: 64 * GIB, ram_free_bytes: 45 * GIB,
     committed_bytes: 26 * GIB, commit_limit_bytes: 100 * GIB,
     processes: [{ name: "chrome", pid: 112, working_set_bytes: 1024 ** 3 }, { name: "code", pid: 113, working_set_bytes: 512 * 1024 ** 2 }] },
-  pc_install_diagnostics: { pending_reboot: false, services: [
+  pc_install_diagnostics: { pending_reboot: false, pending_reboot_sources: [], services: [
     { name: "KTKQwenMCP", status: "Running", start_type: "Automatic" },
     { name: "not-a-KTK-service", status: "Running", start_type: "Automatic" },
   ], user_task_status: "Ready", mcp_directory_exists: true, cuda_driver_dll_present: true,
@@ -40,6 +40,7 @@ test("Windows 11 PC audit reports recorded hardware, pagefile and execution cont
   assert.equal(full.os.windows_11, true);
   assert.equal(full.os.build, 26100);
   assert.equal(full.ram.free_bytes, 45 * GIB);
+  assert.equal(full.ram.installed_bytes, 64 * GIB);
   assert.equal(full.pagefiles[0].allocated_bytes, 8 * GIB);
   assert.equal(full.cpu.avx2, "not_tested");
   assert.equal(full.execution.session_zero, true);
@@ -53,6 +54,7 @@ test("Windows 11 PC audit reports recorded hardware, pagefile and execution cont
   assert.equal(memory.gpu_memory[0].vram_used_bytes, 2 * GIB);
   assert.deepEqual(install.services.map(s => s.name), ["KTKQwenMCP"]);
   assert.equal(install.pending_reboot, false);
+  assert.deepEqual(install.pending_reboot_sources, []);
   assert.equal(install.mcp_directory_exists, true);
   assert.equal(install.cuda_driver_dll_present, true);
   assert.equal(install.cuda_execution, "not_tested");
@@ -141,13 +143,34 @@ test("Windows 10, insufficient RAM/VRAM, and missing space cannot falsely pass r
   assert.ok(report.next_actions.includes("perform_later_local_cuda_test"));
   assert.deepEqual(report.nvme_candidate_drives, ["D:"]);
   const old = normalizePcFullAudit({ ...raw.pc_full_audit, os: "Microsoft Windows 10 Pro", os_build: 19045,
-    ram_total_bytes: 16 * GIB, ram_free_bytes: 3 * GIB });
+    ram_total_bytes: 16 * GIB, ram_installed_bytes: 16 * GIB, ram_free_bytes: 3 * GIB });
   const small = normalizePcGpuAudit({}, { status: "ok", gpus: [{ ...gpuRaw.gpus[0], vram_total_bytes: 12 * GIB }] });
   const blocked = buildPcReadinessReport({ ...ok, full: old, gpu: small });
   assert.equal(blocked.status, "blocked");
   assert.deepEqual(blocked.blockers.sort(), ["gpu_below_target", "ram_below_target", "target_requires_windows_11"]);
   const noSpace = normalizePcStorageAudit({ volumes: [{ drive: "D:", total_bytes: 100 * GIB, free_bytes: 12 * GIB }] });
   assert.ok(buildPcReadinessReport({ ...ok, storage: noSpace }).next_actions.includes("free_target_disk_space"));
+});
+
+test("hardware-reserved RAM is not a blocker; unverified DIMM capacity remains unknown", () => {
+  const usable = 68_396_376_064;
+  const good = normalizePcFullAudit({ ...raw.pc_full_audit, ram_total_bytes: usable,
+    ram_installed_bytes: 64 * GIB, pending_reboot: true,
+    pending_reboot_sources: ["windows_update", "pending_file_rename", "SECRET"] });
+  assert.equal(good.ram.installed_bytes, 64 * GIB);
+  assert.deepEqual(good.pending_reboot_sources, ["windows_update", "pending_file_rename"]);
+  const result = buildPcReadinessReport({ ...normalize(), full: good });
+  assert.equal(result.status, "needs_action");
+  assert.deepEqual(result.blockers, []);
+  assert.ok(result.next_actions.includes("review_pending_reboot"));
+  const unknown = normalizePcFullAudit({ ...raw.pc_full_audit, ram_total_bytes: usable, ram_installed_bytes: null });
+  const report = buildPcReadinessReport({ ...normalize(), full: unknown });
+  assert.equal(report.status, "unknown");
+  assert.deepEqual(report.blockers, []);
+  assert.ok(report.next_actions.includes("verify_installed_ram"));
+  const shortfall = normalizePcFullAudit({ ...raw.pc_full_audit, ram_total_bytes: 32 * GIB,
+    ram_installed_bytes: 32 * GIB, ram_free_bytes: 20 * GIB });
+  assert.ok(buildPcReadinessReport({ ...normalize(), full: shortfall }).blockers.includes("ram_below_target"));
 });
 
 test("malicious, gigantic or invalid raw fields are dropped; no absolute paths or secrets are returned", () => {
@@ -202,7 +225,9 @@ test("Windows 11 diagnostic queries are static, bounded and read-only even when 
     if (name === "pc_install_diagnostics") {
       assert.match(script, /System32\\nvcuda\.dll/);
       assert.match(script, /KTK\\Updater\\status\.json/);
+      assert.match(script, /pending_reboot_sources/);
     }
+    if (name === "pc_full_audit") assert.match(script, /Win32_PhysicalMemory/);
     assert.equal(opts.shell, false);
     assert.equal(opts.timeout, ["pc_storage_mapping", "pc_user_task_status"].includes(name) ? 9000 : 30000);
     assert.equal(opts.maxBuffer, 40960);

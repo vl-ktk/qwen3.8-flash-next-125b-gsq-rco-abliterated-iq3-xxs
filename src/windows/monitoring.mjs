@@ -6,6 +6,7 @@ import path from "node:path";
 const invokeNvidia = promisify(execFile);
 const MIB = 1024 * 1024;
 const GPU_FIELDS = ["index", "name", "driver_version", "utilization.gpu", "memory.total", "memory.used", "temperature.gpu"];
+const GPU_IDENTITY_FIELDS = ["index", "name", "driver_version", "memory.total"];
 
 const toNumber = value => {
   if (value === null || value === undefined || value === "" || value === "N/A" || value === "[Not Supported]") return null;
@@ -33,14 +34,15 @@ export function parseNvidiaCsv(line) {
   return row;
 }
 
-export function parseNvidiaSmiOutput(output) {
+export function parseNvidiaSmiOutput(output, { identityOnly = false } = {}) {
   if (typeof output !== "string" || Buffer.byteLength(output, "utf8") > 16384) throw Error("invalid_gpu_output");
   const rows = output.replace(/^\uFEFF/, "").split(/\r?\n/).map(s => s.trim()).filter(Boolean);
   if (!rows.length || rows.length > 16) throw Error("invalid_gpu_output");
   const GPUs = rows.map(row => {
     const fields = parseNvidiaCsv(row);
-    if (fields.length !== GPU_FIELDS.length) throw Error("invalid_gpu_output");
-    const [id, name, driver, usage, total, used, temperature] = fields;
+    if (fields.length !== (identityOnly ? GPU_IDENTITY_FIELDS.length : GPU_FIELDS.length)) throw Error("invalid_gpu_output");
+    const [id, name, driver, usage, total, used, temperature] = identityOnly
+      ? [fields[0], fields[1], fields[2], null, fields[3], null, null] : fields;
     const index = Number(id);
     if (!Number.isInteger(index) || index < 0 || index > 255 || name.length < 1 || name.length > 160) throw Error("invalid_gpu_output");
     const totalBytes = toBytes(total);
@@ -59,6 +61,14 @@ export function parseNvidiaSmiOutput(output) {
   return GPUs;
 }
 
+function nvidiaFailureReason(error) {
+  // Never return driver stderr, command paths or raw exception strings.
+  if (error?.killed === true || error?.code === "ETIMEDOUT") return "nvidia_smi_timeout";
+  if (error?.code === "EACCES" || error?.code === "EPERM") return "nvidia_smi_access_denied";
+  if (typeof error?.code === "number") return "nvidia_smi_nonzero_exit";
+  return "nvidia_smi_failed";
+}
+
 // Do not execute 'nvidia-smi' from PATH: a writable path could shadow it.
 // Only known protected Windows install locations are considered. Installer
 // may later add a verified driver-specific path if needed.
@@ -74,13 +84,27 @@ export async function queryNvidiaGpus({ platform = process.platform, exists = st
     catch { /* Try only the next trusted location. */ }
   }
   if (!executable) return { status: "unavailable", reason: "nvidia_smi_not_found", gpus: [] };
+  const runQuery = fields => invoke(executable, ["--query-gpu=" + fields.join(","), "--format=csv,noheader,nounits"], {
+    windowsHide: true, shell: false, timeout: 8000, maxBuffer: 16384, encoding: "utf8",
+    env: { SystemRoot: systemRoot, WINDIR: systemRoot, PATH: [path.win32.join(systemRoot, "System32"), systemRoot].join(";") },
+  });
   let stdout;
   try {
-    ({ stdout } = await invoke(executable, [`--query-gpu=${GPU_FIELDS.join(",")}`, "--format=csv,noheader,nounits"], {
-      windowsHide: true, shell: false, timeout: 5000, maxBuffer: 16384, encoding: "utf8",
-      env: { SystemRoot: systemRoot, WINDIR: systemRoot },
-    }));
-  } catch { return { status: "unavailable", reason: "nvidia_smi_failed", gpus: [] }; }
+    ({ stdout } = await runQuery(GPU_FIELDS));
+  } catch (error) {
+    const reason = nvidiaFailureReason(error);
+    if (reason !== "nvidia_smi_nonzero_exit") return { status: "unavailable", reason, gpus: [] };
+    // Some Windows/WDDM drivers reject optional telemetry counters while
+    // still providing GPU identity and total VRAM. Retry only a smaller
+    // fixed read-only query; never infer usage or CUDA capability.
+    try {
+      ({ stdout } = await runQuery(GPU_IDENTITY_FIELDS));
+      return { status: "ok", source: "nvidia-smi-basic", telemetry_status: "unavailable",
+        gpus: parseNvidiaSmiOutput(stdout, { identityOnly: true }) };
+    } catch (basicError) {
+      return { status: "unavailable", reason: nvidiaFailureReason(basicError), gpus: [] };
+    }
+  }
   try { return { status: "ok", source: "nvidia-smi", gpus: parseNvidiaSmiOutput(stdout) }; }
   catch { return { status: "unavailable", reason: "invalid_gpu_output", gpus: [] }; }
 }
