@@ -59,7 +59,7 @@ try {
     $principalSystemSid = $principalText -eq 'S-1-5-18'
     if (-not $principalSystemSid) {
         try {
-            $account = New-Object System.Security.Principal.NTAccount($principalText)
+            $account = New-Object System.Security.Principal.NTAccount -ArgumentList $principalText
             $principalSystemSid = $account.Translate([Security.Principal.SecurityIdentifier]).Value -ceq 'S-1-5-18'
         } catch { $principalSystemSid = $false }
     }
