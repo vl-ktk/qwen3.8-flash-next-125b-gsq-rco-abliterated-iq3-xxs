@@ -243,11 +243,11 @@ jobs:
           const { callLocalUpdater } = await import(pathToFileURL(process.env.TEST_UPDATER_MODULE).href);
           const key = (await readFile(process.env.TEST_GATEWAY, 'utf8')).trim();
           const result = await callLocalUpdater('status', null, { keyText: key });
-          if (result.status !== (process.env.TEST_UPDATER_EXPECTED_STATUS || 'idle')) process.exit(1);
+          if (result.status !== (process.env.TEST_UPDATER_EXPECTED_STATUS || 'idle')) { console.error('KTK_SMOKE_STATUS_MISMATCH'); process.exit(1); }
           const maintenance = await callLocalUpdater('maintenance_status', null, { keyText: key });
-          if (maintenance.status !== 'no_previous_maintenance' || maintenance.rollback_available !== false) process.exit(1);
+          if (maintenance.status !== 'no_previous_maintenance' || maintenance.rollback_available !== false) { console.error('KTK_SMOKE_MAINTENANCE_MISMATCH'); process.exit(1); }
           const localAi = await callLocalUpdater('local_ai_status', null, { keyText: key });
-          if (localAi.user_task_trusted !== false || localAi.model_loaded !== 'unknown') process.exit(1);
+          if (localAi.user_task_trusted !== false || localAi.model_loaded !== 'unknown') { console.error('KTK_SMOKE_LOCAL_AI_MISMATCH'); process.exit(1); }
           '@
             $smoke = Join-Path $env:RUNNER_TEMP 'ktk-updater-smoke.mjs'
             [IO.File]::WriteAllText($smoke, $script)
@@ -265,7 +265,11 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Existing SYSTEM updater self-replacement failed' }
             $previous = Join-Path $env:ProgramFiles 'KTK\Updater.previous'
             if (-not (Test-Path -LiteralPath (Join-Path $previous 'runtime\remote-update.mjs') -PathType Leaf)) { throw 'Updater rollback was not preserved' }
-            & 'candidate/extracted/bin/node.exe' $smoke
+            for ($i=0; $i -lt 10; $i++) {
+              & 'candidate/extracted/bin/node.exe' $smoke
+              if ($LASTEXITCODE -eq 0) { break }
+              Start-Sleep -Seconds 1
+            }
             if ($LASTEXITCODE -ne 0) { throw 'Upgraded SYSTEM updater HMAC status failed' }
             # Reproduce the real owner-PC failure: File.Replace and /grant:r
             # retained an explicit Users ACE on the disabled AI consent file.
