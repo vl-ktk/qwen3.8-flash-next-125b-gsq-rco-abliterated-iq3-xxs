@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { assertLocalAiHardware, localAiCancelRequested, localAiSetupPlan, runLocalAiSetup } from "./local-ai-setup.mjs";
+import { assertLocalAiHardware, assertLocalAiPreparationHardware, localAiCancelRequested, localAiSetupPlan, queryLocalAiPreflight, runLocalAiSetup } from "./local-ai-setup.mjs";
 
 const GIB = 2 ** 30;
 const inventory = async () => ({
@@ -128,6 +128,45 @@ test("preflight tolerates actual 3090 Ti VRAM reporting but refuses unknown devi
   assert.throws(() => assertLocalAiHardware({ ...valid.pc, gpu: { status: "unavailable", gpus: [] } }, valid.storage), /nvidia_20gib_unverified/);
   assert.throws(() => assertLocalAiHardware({ ...valid.pc, os: { architecture: "x86" } }, valid.storage), /windows_x64_unverified/);
   assert.throws(() => assertLocalAiHardware(valid.pc, { volumes: [{ drive: "Z:", free_bytes: 100 }] }), /fixed_disk_unverified/);
+});
+
+test("download-only preflight accepts exactly Windows-observed RTX 3090 Ti plus CUDA driver DLL, without claiming inference", async () => {
+  const valid = await inventory();
+  const unknownGpu = { ...valid.pc, gpu: { status: "unavailable", gpus: [] } };
+  const displayAudit = { display_drivers: [{ name: "NVIDIA GeForce RTX 3090 Ti", driver_version: "32.0.16.1088" }] };
+  const installAudit = { cuda_driver_dll_present: true };
+  assert.deepEqual(assertLocalAiPreparationHardware(unknownGpu, valid.storage, displayAudit, installAudit), {
+    ram_gib: 64, disks_detected: true, gpu: "nvidia_3090ti_display_metadata_only", vram_gib: null, cuda_execution: "not_tested",
+  });
+  assert.deepEqual(assertLocalAiPreparationHardware(valid.pc, valid.storage), {
+    ram_gib: 64, disks_detected: true, gpu: "nvidia_20gib_observed", cuda_execution: "not_tested",
+  });
+  assert.throws(() => assertLocalAiHardware(unknownGpu, valid.storage), /nvidia_20gib_unverified/);
+  assert.throws(() => assertLocalAiPreparationHardware(unknownGpu, valid.storage, displayAudit, { cuda_driver_dll_present: false }), /display_or_cuda_driver_unverified/);
+  assert.throws(() => assertLocalAiPreparationHardware(unknownGpu, valid.storage, { display_drivers: [{ name: "NVIDIA GeForce RTX 3080", driver_version: "32.0.16.1088" }] }, installAudit), /display_or_cuda_driver_unverified/);
+  assert.throws(() => assertLocalAiPreparationHardware(unknownGpu, valid.storage, { display_drivers: [{ name: "NVIDIA GeForce RTX 3090 Ti", driver_version: "unknown" }] }, installAudit), /display_or_cuda_driver_unverified/);
+  assert.throws(() => assertLocalAiPreparationHardware({ ...valid.pc, gpu: { status: "ok", gpus: [{ vram_total_bytes: 8 * GIB }] } }, valid.storage, displayAudit, installAudit), /nvidia_20gib_unverified/);
+  assert.throws(() => assertLocalAiPreparationHardware({ ...unknownGpu, ram: { total_bytes: 16 * GIB } }, valid.storage, displayAudit, installAudit), /ram_below_32gib/);
+});
+
+test("preparation only requests extra read-only Windows evidence when nvidia-smi is unavailable", async () => {
+  const valid = await inventory();
+  const calls = [];
+  const outputs = {
+    pc_preflight: { ...valid.pc, gpu: { status: "unavailable", gpus: [] } },
+    storage_check: valid.storage,
+    pc_gpu_audit: { display_drivers: [{ name: "NVIDIA GeForce RTX 3090 Ti", driver_version: "32.0.16.1088" }] },
+    pc_install_diagnostics: { cuda_driver_dll_present: true },
+  };
+  const registry = { call: async (name, args) => { assert.deepEqual(args, {}); calls.push(name); return outputs[name]; } };
+  const observed = await queryLocalAiPreflight({ registry });
+  assert.equal(assertLocalAiPreparationHardware(observed.pc, observed.storage, observed.gpuAudit, observed.installAudit).gpu, "nvidia_3090ti_display_metadata_only");
+  assert.deepEqual(calls.sort(), Object.keys(outputs).sort());
+  calls.length = 0;
+  outputs.pc_preflight = valid.pc;
+  const verified = await queryLocalAiPreflight({ registry });
+  assert.equal(verified.gpuAudit, undefined);
+  assert.deepEqual(calls.sort(), ["pc_preflight", "storage_check"]);
 });
 
 test("one action runs A>B>C>D and records success with no credentials", async t => {

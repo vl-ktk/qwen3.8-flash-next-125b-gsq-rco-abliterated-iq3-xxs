@@ -25,20 +25,45 @@ export function localAiSetupPlan() {
 }
 
 // The 24-GiB-class target has ~23.9 GiB reported by some driver counters.
-// Reject unknown GPU rather than downloading 77 GB blindly.
-export function assertLocalAiHardware(pc, storage) {
+// Inference requires verified GPU telemetry; a separate preparation-only
+// predicate may use corroborating read-only Windows hardware evidence.
+function assertLocalAiBasicHardware(pc, storage) {
   if (!pc || !storage || pc.os?.architecture?.includes("64") !== true) fail("localai_windows_x64_unverified");
   if (!Number.isSafeInteger(pc.ram?.total_bytes) || pc.ram.total_bytes < 32 * GIB) fail("localai_ram_below_32gib");
-  if (pc.gpu?.status !== "ok" || !Array.isArray(pc.gpu.gpus) ||
-      !pc.gpu.gpus.some(gpu => Number.isSafeInteger(gpu.vram_total_bytes) && gpu.vram_total_bytes >= 20 * GIB)) fail("localai_nvidia_20gib_unverified");
   if (!Array.isArray(storage.volumes) || !storage.volumes.some(disk => ["C:", "D:"].includes(disk.drive) && Number.isSafeInteger(disk.free_bytes))) fail("localai_fixed_disk_unverified");
-  return { ram_gib: Math.floor(pc.ram.total_bytes / GIB), gpu: "nvidia_20gib_or_more", disks_detected: true };
+  return { ram_gib: Math.floor(pc.ram.total_bytes / GIB), disks_detected: true };
 }
 
-export async function queryLocalAiPreflight() {
-  const registry = createWindowsToolRegistry();
+export function assertLocalAiHardware(pc, storage) {
+  const basics = assertLocalAiBasicHardware(pc, storage);
+  if (pc.gpu?.status !== "ok" || !Array.isArray(pc.gpu.gpus) ||
+      !pc.gpu.gpus.some(gpu => Number.isSafeInteger(gpu.vram_total_bytes) && gpu.vram_total_bytes >= 20 * GIB)) fail("localai_nvidia_20gib_unverified");
+  return { ram_gib: basics.ram_gib, gpu: "nvidia_20gib_or_more", disks_detected: true };
+}
+
+// The remote user task only downloads/validates Strata and SC117 files; it
+// never performs inference. A Windows service's nvidia-smi failure must not
+// imply defective GPU hardware or block this reversible preparation phase.
+// Only ALEX's exact Windows-observed RTX 3090 Ti with a CUDA driver DLL can
+// use this fallback. Do not infer VRAM, NVML health or CUDA execution from it.
+export function assertLocalAiPreparationHardware(pc, storage, gpuAudit = null, installAudit = null) {
+  const basics = assertLocalAiBasicHardware(pc, storage);
+  if (pc.gpu?.status === "ok") {
+    if (!Array.isArray(pc.gpu.gpus) || !pc.gpu.gpus.some(gpu => Number.isSafeInteger(gpu.vram_total_bytes) && gpu.vram_total_bytes >= 20 * GIB))
+      fail("localai_nvidia_20gib_unverified");
+    return { ...basics, gpu: "nvidia_20gib_observed", cuda_execution: "not_tested" };
+  }
+  const trustedDriver = Array.isArray(gpuAudit?.display_drivers) && gpuAudit.display_drivers.some(driver =>
+    driver?.name === "NVIDIA GeForce RTX 3090 Ti" && /^\d+(?:\.\d+){2,4}$/.test(driver?.driver_version ?? ""));
+  if (!trustedDriver || installAudit?.cuda_driver_dll_present !== true) fail("localai_nvidia_display_or_cuda_driver_unverified");
+  return { ...basics, gpu: "nvidia_3090ti_display_metadata_only", vram_gib: null, cuda_execution: "not_tested" };
+}
+
+export async function queryLocalAiPreflight({ registry = createWindowsToolRegistry() } = {}) {
   const [pc, storage] = await Promise.all([registry.call("pc_preflight", {}), registry.call("storage_check", {})]);
-  return { pc, storage };
+  if (pc?.gpu?.status === "ok") return { pc, storage };
+  const [gpuAudit, installAudit] = await Promise.all([registry.call("pc_gpu_audit", {}), registry.call("pc_install_diagnostics", {})]);
+  return { pc, storage, gpuAudit, installAudit };
 }
 
 // Windows named-pipe ownership disappears on process exit, including a crash:
