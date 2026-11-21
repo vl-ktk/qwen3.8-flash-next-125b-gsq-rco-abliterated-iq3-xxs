@@ -282,9 +282,23 @@ try {
     $updaterStatus = [pscustomobject]@{ status=$state.status; version=$state.version; code=$state.code }
   }
 } catch {}
+$runnerSync = $null
+try {
+  $runnerPath = Join-Path $env:ProgramData 'KTK\\QwenMCP\\state\\user-runner-sync.json'
+  $runnerFile = Get-Item -LiteralPath $runnerPath -ErrorAction SilentlyContinue
+  if ($runnerFile -and $runnerFile.Length -gt 0 -and $runnerFile.Length -le 2048 -and
+      ($runnerFile.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) {
+    $state = Get-Content -LiteralPath $runnerPath -Raw -ErrorAction Stop | ConvertFrom-Json
+    if ($state.schema -eq 1) {
+      $runnerSync = [pscustomobject]@{ code=$state.code; version=$state.version; at=$state.at
+        task_state=$state.task_state; task_last_result=$state.task_last_result
+        task_last_run_utc=$state.task_last_run_utc }
+    }
+  }
+} catch {}
 [pscustomobject]@{ services=$services; pending_reboot=$pending; pending_reboot_sources=$pendingSources
   mcp_directory_exists=$mcpDirectory; cuda_driver_dll_present=$cudaDriverDll
-  strata_processes=$strataProcesses; updater_status=$updaterStatus } |
+  strata_processes=$strataProcesses; updater_status=$updaterStatus; user_runner_sync=$runnerSync } |
   ConvertTo-Json -Depth 5 -Compress
 `,
   // Task Scheduler may block for tens of seconds on some Windows machines.

@@ -129,11 +129,42 @@ if (Test-Path -LiteralPath $release) {
 # user-owned KTK entrypoint. Update only its three fixed audited scripts from
 # this already verified release, then re-run the SAME approved job attempt.
 # Failure never rolls back the independently healthy MCP-only upgrade.
+$runnerCode = 'user_runner_unknown'
 try {
-    & (Join-Path $PackagePath 'Sync-KTKUserRunner.ps1') -PackagePath $PackagePath -Version $Version
+    $runnerOutput = @(& (Join-Path $PackagePath 'Sync-KTKUserRunner.ps1') -PackagePath $PackagePath -Version $Version)
+    if ($runnerOutput -contains 'KTK_LOCAL_AI_APPROVED_JOB_REQUEUED') { $runnerCode = 'approved_job_requeued' }
+    elseif ($runnerOutput -contains 'KTK_LOCAL_AI_AWAITS_USER_LOGIN') { $runnerCode = 'awaiting_user_login' }
+    elseif ($runnerOutput -contains 'KTK_USER_RUNNER_NO_APPROVED_JOB') { $runnerCode = 'no_prior_approved_job' }
+    elseif ($runnerOutput -contains 'KTK_USER_RUNNER_SYNCED') { $runnerCode = 'user_runner_synced' }
 } catch {
+    $runnerCode = [string]$_.Exception.Message
+    if ($runnerCode -cnotmatch '^user_runner_[a-z_]{3,55}$') { $runnerCode = 'user_runner_sync_failed' }
     Write-Output 'KTK_USER_RUNNER_SYNC_DEFERRED'
 }
+# One bounded, non-secret status for the LocalService diagnostic reader. The
+# old resident SYSTEM updater cannot expose new fields until it is restarted.
+# Reporting is optional and never blocks a successful MCP transaction.
+try {
+    $reportPath = Join-Path $env:ProgramData 'KTK\QwenMCP\state\user-runner-sync.json'
+    $reportRoot = Split-Path -Parent $reportPath
+    if (-not (Test-Path -LiteralPath $reportRoot -PathType Container) -or
+        ([IO.File]::GetAttributes($reportRoot) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'user_runner_report_directory_untrusted' }
+    $report = @{schema=1;code=$runnerCode;version=$Version;at=[DateTime]::UtcNow.ToString('o')}
+    try {
+        if ($runnerCode -eq 'approved_job_requeued') { Start-Sleep -Milliseconds 1800 }
+        $task = Get-ScheduledTask -TaskName 'KTKQwenUserUpdater' -TaskPath '\' -ErrorAction Stop
+        $taskInfo = Get-ScheduledTaskInfo -TaskName 'KTKQwenUserUpdater' -TaskPath '\' -ErrorAction Stop
+        $report.task_state = [string]$task.State
+        $report.task_last_result = [long]$taskInfo.LastTaskResult
+        $report.task_last_run_utc = $taskInfo.LastRunTime.ToUniversalTime().ToString('o')
+    } catch { $report.task_state = 'unknown' }
+    $temporary = $reportPath + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+    [IO.File]::WriteAllText($temporary, ($report | ConvertTo-Json -Compress))
+    if (Test-Path -LiteralPath $reportPath -PathType Leaf) {
+        if (([IO.File]::GetAttributes($reportPath) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'user_runner_report_untrusted' }
+        [IO.File]::Replace($temporary, $reportPath, $null)
+    } else { [IO.File]::Move($temporary, $reportPath) }
+} catch { Write-Output 'KTK_USER_RUNNER_REPORT_UNAVAILABLE' }
 
 if ($doLocalAI) {
 # Verified user payload is retained for a logged-out opted-in user's next session.

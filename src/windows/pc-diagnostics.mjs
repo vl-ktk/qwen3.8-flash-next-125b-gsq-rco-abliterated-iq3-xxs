@@ -129,12 +129,23 @@ export function normalizePcInstallDiagnostics(raw) {
     version: text(raw.updater_status.version, 32),
     code: text(raw.updater_status.code, 64),
   } : null;
+  const report = record(raw.user_runner_sync) ? raw.user_runner_sync : null;
+  const rawCode = text(report?.code, 64);
+  const sync = report && /^(?:user_runner_[a-z_]{3,55}|approved_job_requeued|awaiting_user_login|no_prior_approved_job)$/.test(rawCode ?? "") ? {
+    code: rawCode,
+    version: /^0\.18\.[1-9][0-9]{0,3}$/.test(report.version ?? "") ? report.version : null,
+    at: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(report.at ?? "") ? report.at : null,
+    task_state: ["Ready", "Running", "Queued", "Disabled", "unknown"].includes(report.task_state) ? report.task_state : "unknown",
+    task_last_result: integer(report.task_last_result, 0xFFFFFFFF),
+    task_last_run_utc: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(report.task_last_run_utc ?? "") ? report.task_last_run_utc : null,
+  } : null;
   return {
     status: bool(raw.pending_reboot) === null ? "incomplete" : "observed",
     pending_reboot: bool(raw.pending_reboot), pending_reboot_sources: rebootSources(raw), services,
     user_updater_task: text(raw.user_task_status, 40) ?? "unknown",
     mcp_directory_exists: bool(raw.mcp_directory_exists),
     updater_status: updater,
+    user_runner_sync: sync,
     strata_processes: running, strata_user_scope: "unknown_in_service_context",
     cuda_driver_dll_present: bool(raw.cuda_driver_dll_present), cuda_execution: "not_tested",
     install_logs: "not_read_to_avoid_secrets", pinned_download_network: "not_tested",
