@@ -90,7 +90,7 @@ jobs:
             [IO.File]::WriteAllText($old, '{"version":"0.18.36"}')
             [IO.File]::WriteAllText($fresh, '{"version":"0.18.38"}')
             [IO.File]::Replace($fresh, $old, $backup)
-            if ((Get-Content -LiteralPath $old -Raw) -notmatch '0\.18\.37') { throw 'KTK receipt not replaced' }
+            if ((Get-Content -LiteralPath $old -Raw) -notmatch '0\.18\.38') { throw 'KTK receipt not replaced' }
             if ((Get-Content -LiteralPath $backup -Raw) -notmatch '0\.18\.36') { throw 'KTK receipt backup missing' }
           } finally { Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction SilentlyContinue }
       - name: Parse Windows PowerShell 5.1 and service XML (no execution)
