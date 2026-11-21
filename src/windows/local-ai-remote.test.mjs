@@ -61,20 +61,49 @@ test("trusted task read-only diagnostics report bounded Task Scheduler result wi
   const result = await inspectKtkUserTask({ invokeCommand: async (exe, args, options) => {
     observed = { exe, args, options };
     return { stdout: JSON.stringify({ ...ready(), job_status: "Ready", task_last_result: 2147942402,
-      task_last_run_utc: "2026-11-21T15:23:00.0000000Z" }) };
+      task_last_run_utc: "2026-11-21T15:23:00.0000000Z",
+      task_binary_present: true, task_entry_present: true, task_event_id: 101,
+      task_event_utc: "2026-11-21T15:23:01.0000000Z", task_event_result: 2147942402 }) };
   } });
   assert.equal(result.task_state, "Ready");
   assert.equal(result.task_last_result, 2147942402);
   assert.equal(result.task_last_run_utc, "2026-11-21T15:23:00.0000000Z");
+  assert.equal(result.task_binary_present, true);
+  assert.equal(result.task_entry_present, true);
+  assert.equal(result.task_event_id, 101);
+  assert.equal(result.task_event_utc, "2026-11-21T15:23:01.0000000Z");
+  assert.equal(result.task_event_result, 2147942402);
   assert.equal(observed.options.shell, false);
   assert.match(observed.args[3], /Get-ScheduledTaskInfo -TaskName 'KTKQwenUserUpdater'/);
+  assert.match(observed.args[3], /Microsoft-Windows-TaskScheduler\/Operational/);
+  assert.match(observed.args[3], /TaskName/);
+  assert.doesNotMatch(observed.args[3], /Write-Output.*Get-WinEvent/);
   assert.doesNotMatch(JSON.stringify(result), /user_name|windows_password|command_line|stderr/i);
   const malformed = await inspectKtkUserTask({ invokeCommand: async () => ({ stdout: JSON.stringify({ ...ready(),
-    job_status: "C:\\evil", task_last_result: "win32_error_secret", task_last_run_utc: "bad" }) }) });
+    job_status: "C:\\evil", task_last_result: "win32_error_secret", task_last_run_utc: "bad",
+    task_binary_present: "C:\\user", task_entry_present: "secret", task_event_id: 999,
+    task_event_utc: "C:\\users", task_event_result: "HRESULT_secret" }) }) });
   assert.equal(malformed.user_task_trusted, true);
   assert.equal(malformed.task_state, "unknown");
   assert.equal(malformed.task_last_result, null);
   assert.equal(malformed.task_last_run_utc, null);
+  assert.equal(malformed.task_binary_present, null);
+  assert.equal(malformed.task_entry_present, null);
+  assert.equal(malformed.task_event_id, null);
+  assert.equal(malformed.task_event_utc, null);
+  assert.equal(malformed.task_event_result, null);
+});
+
+test("task status reports unavailable Windows metadata as bounded codes only", async () => {
+  const result = await inspectKtkUserTask({ invokeCommand: async () => ({ stdout: JSON.stringify({
+    ...ready(), job_status: "Ready", task_last_info: "unavailable", task_events: "unavailable",
+    task_binary_present: false, task_entry_present: false,
+  }) }) });
+  assert.equal(result.user_task_trusted, true);
+  assert.equal(result.task_last_info, "unavailable");
+  assert.equal(result.task_events, "unavailable");
+  assert.equal(result.task_binary_present, false);
+  assert.equal(result.task_entry_present, false);
 });
 
 test("SYSTEM queues only a validated fixed user task job in pre-existing protected folder", async t => {

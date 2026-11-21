@@ -118,6 +118,10 @@ export async function inspectKtkUserTask({ invokeCommand = invoke,
     if ($sid -notmatch '^S-1-') { $sid=([Security.Principal.NTAccount]::new($sid)).Translate([Security.Principal.SecurityIdentifier]).Value };
     if ($marker.schema -ne 1 -or $marker.sid -cne $sid -or $sid -in @('S-1-5-18','S-1-5-19','S-1-5-20')) { throw 'task_owner_mismatch' };
     $result=[ordered]@{user_task_trusted=$true;job_status=[string]$t.State;installation_status='not_started'};
+    # Report only whether the two fixed, already-validated action files exist.
+    # Do not return user paths, task arguments or arbitrary Task Scheduler logs.
+    $result.task_binary_present=Test-Path -LiteralPath $exe -PathType Leaf;
+    $result.task_entry_present=Test-Path -LiteralPath $expected -PathType Leaf;
     # Task Scheduler's own last-run code reveals whether Windows actually
     # launched this exact trusted task. Never inspect its output or user logs.
     try {
@@ -125,6 +129,24 @@ export async function inspectKtkUserTask({ invokeCommand = invoke,
       $result.task_last_result=[int64]$taskInfo.LastTaskResult;
       $result.task_last_run_utc=$taskInfo.LastRunTime.ToUniversalTime().ToString('o');
     } catch { $result.task_last_info='unavailable' };
+    # Last relevant Task Scheduler event is the only bounded evidence when
+    # LastTaskResult is unavailable. Never emit message/XML/user identifiers.
+    try {
+      $filter=@{LogName='Microsoft-Windows-TaskScheduler/Operational';Id=@(100,101,102,103,200,201,203);StartTime=(Get-Date).AddHours(-6)};
+      foreach ($event in @(Get-WinEvent -FilterHashtable $filter -MaxEvents 100 -ErrorAction Stop)) {
+        $data=@{};
+        foreach ($field in @(([xml]$event.ToXml()).Event.EventData.Data)) {
+          if ($field.Name -in @('TaskName','ResultCode','ErrorCode')) { $data[[string]$field.Name]=[string]$field.'#text' }
+        };
+        if ($data.TaskName -cne '\\KTKQwenUserUpdater') { continue };
+        $result.task_event_id=[int]$event.Id;
+        $result.task_event_utc=$event.TimeCreated.ToUniversalTime().ToString('o');
+        $rawCode=[string]$(if ($data.ContainsKey('ResultCode')) { $data.ResultCode } else { $data.ErrorCode });
+        if ($rawCode -cmatch '^0x[0-9A-Fa-f]{1,8}$') { $result.task_event_result=[Convert]::ToInt64($rawCode.Substring(2),16) }
+        elseif ($rawCode -cmatch '^\\d{1,10}$' -and [long]$rawCode -le 4294967295) { $result.task_event_result=[long]$rawCode };
+        break;
+      };
+    } catch { $result.task_events='unavailable' };
     $reportPath=Join-Path (Split-Path $root -Parent) 'LocalAI\status.json';
     if (Test-Path -LiteralPath $reportPath -PathType Leaf) {
       $f=Get-Item -LiteralPath $reportPath -Force;
@@ -158,12 +180,20 @@ export async function inspectKtkUserTask({ invokeCommand = invoke,
     const taskState = ["Ready", "Running", "Queued", "Disabled"].includes(value.job_status) ? value.job_status : "unknown";
     const lastResult = Number.isSafeInteger(value.task_last_result) && value.task_last_result >= -2147483648 && value.task_last_result <= 4294967295 ? value.task_last_result : null;
     const lastRun = typeof value.task_last_run_utc === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value.task_last_run_utc) ? value.task_last_run_utc : null;
+    const taskEventId = [100, 101, 102, 103, 200, 201, 203].includes(value.task_event_id) ? value.task_event_id : null;
+    const taskEventAt = typeof value.task_event_utc === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value.task_event_utc) ? value.task_event_utc : null;
+    const taskEventResult = Number.isSafeInteger(value.task_event_result) && value.task_event_result >= 0 && value.task_event_result <= 4294967295 ? value.task_event_result : null;
     const progress = [value.bytes_done, value.bytes_total].every(x => Number.isSafeInteger(x) && x >= 0) && value.bytes_done <= value.bytes_total ?
       { bytes_done: value.bytes_done, bytes_total: value.bytes_total } : {};
     const files = [value.file_index, value.files_total].every(x => Number.isSafeInteger(x) && x > 0) && value.file_index <= value.files_total && value.files_total <= 6 ?
       { file_index: value.file_index, files_total: value.files_total } : {};
     return { user_task_trusted: true, job_status: taskState === "Running" ? "running" : "not_running",
       task_state: taskState, task_last_result: lastResult, task_last_run_utc: lastRun,
+      task_binary_present: typeof value.task_binary_present === "boolean" ? value.task_binary_present : null,
+      task_entry_present: typeof value.task_entry_present === "boolean" ? value.task_entry_present : null,
+      task_last_info: value.task_last_info === "unavailable" ? "unavailable" : "unknown",
+      task_event_id: taskEventId, task_event_utc: taskEventAt, task_event_result: taskEventResult,
+      task_events: value.task_events === "unavailable" ? "unavailable" : "unknown",
       installation_status: value.installation_status, phase, ...(code ? { code } : {}), ...progress, ...files,
       ...(typeof value.file_sha256_verified_during_this_attempt === "boolean" ? { file_sha256_verified_during_this_attempt: value.file_sha256_verified_during_this_attempt } : {}) };
   } catch { return { user_task_trusted: false, job_status: "unknown", reason: "task_missing_untrusted_or_logged_out" }; }
