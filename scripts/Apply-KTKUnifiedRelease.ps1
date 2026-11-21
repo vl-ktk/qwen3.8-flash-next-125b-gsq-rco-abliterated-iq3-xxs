@@ -8,6 +8,9 @@ Set-StrictMode -Version Latest
 try {
 if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -cne 'S-1-5-18') { throw 'unified_update_requires_system' }
 if ($Version -cnotmatch '^0\.18\.[1-9][0-9]{0,3}$') { throw 'unified_update_version_invalid' }
+# One explicitly approved service-only rotation in 0.18.34. Never enqueue
+# another original-user download, even if an older opt-in marker exists.
+$updaterUpgradeOnly = $Version -ceq '0.18.34'
 # The already-installed 0.18.12 updater launches PowerShell with an explicit
 # limited environment and no PATH. Repair native command lookup INSIDE the
 # verified payload so a remote 0.18.12 -> 0.18.16 update can find sc.exe,
@@ -50,6 +53,7 @@ if (Test-Path -LiteralPath $optInFile) {
         Write-Output 'KTK_LOCAL_AI_OPT_IN_IGNORED_MCP_ONLY'
     }
 }
+if ($updaterUpgradeOnly) { $doLocalAI = $false }
 if ($doLocalAI) {
 # An untrusted/missing original-user task cannot perform model work, but does
 # not prevent the independently authorized MCP-only update.
@@ -129,8 +133,8 @@ if (Test-Path -LiteralPath $release) {
 # user-owned KTK entrypoint. Update only its three fixed audited scripts from
 # this already verified release, then re-run the SAME approved job attempt.
 # Failure never rolls back the independently healthy MCP-only upgrade.
-$runnerCode = 'user_runner_unknown'
-try {
+$runnerCode = $(if ($updaterUpgradeOnly) { 'updater_upgrade_only' } else { 'user_runner_unknown' })
+if (-not $updaterUpgradeOnly) { try {
     $runnerOutput = @(& (Join-Path $PackagePath 'Sync-KTKUserRunner.ps1') -PackagePath $PackagePath -Version $Version)
     if ($runnerOutput -contains 'KTK_LOCAL_AI_APPROVED_JOB_REQUEUED') { $runnerCode = 'approved_job_requeued' }
     elseif ($runnerOutput -contains 'KTK_LOCAL_AI_AWAITS_USER_LOGIN') { $runnerCode = 'awaiting_user_login' }
@@ -140,7 +144,7 @@ try {
     $runnerCode = [string]$_.Exception.Message
     if ($runnerCode -cnotmatch '^user_runner_[a-z_]{3,55}$') { $runnerCode = 'user_runner_sync_failed' }
     Write-Output 'KTK_USER_RUNNER_SYNC_DEFERRED'
-}
+} }
 # One bounded, non-secret status for the LocalService diagnostic reader. The
 # old resident SYSTEM updater cannot expose new fields until it is restarted.
 # Reporting is optional and never blocks a successful MCP transaction.
@@ -262,6 +266,15 @@ try {
         if (Test-Path -LiteralPath $taskDiagBackup -PathType Leaf) { Remove-Item -LiteralPath $taskDiagBackup -Force -ErrorAction Stop }
     } else { [IO.File]::Move($taskDiagTemp, $taskDiagFile) }
 } catch { Write-Output 'KTK_USER_TASK_DIAGNOSTIC_UNAVAILABLE' }
+
+if ($updaterUpgradeOnly) {
+    # Register only a fixed, one-time SYSTEM task. It runs separately after
+    # this update child exits; stopping the parent updater here would kill its
+    # own update. The original user model task is not touched.
+    try {
+        & (Join-Path $release 'Upgrade-KTKUpdaterOnce.ps1') -Version $Version -Schedule
+    } catch { Write-Output 'KTK_UPDATER_UPGRADE_ONESHOT_DEFERRED' }
+}
 
 if ($doLocalAI) {
 # Verified user payload is retained for a logged-out opted-in user's next session.

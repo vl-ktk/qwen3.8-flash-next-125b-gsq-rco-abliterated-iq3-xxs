@@ -111,6 +111,7 @@ export async function buildWindowsPackage({ sourceRoot, vendorDir, outFile, sour
     await include(path.join(sourceRoot, "scripts/Show-KTKLocalAI.ps1"), "Show-KTKLocalAI.ps1");
     await include(path.join(sourceRoot, "scripts/Run-KTKIntegratedAcceptance.ps1"), "Run-KTKIntegratedAcceptance.ps1");
     await include(path.join(sourceRoot, "scripts/Install-KTKUpdater.ps1"), "Install-KTKUpdater.ps1");
+    await include(path.join(sourceRoot, "scripts/Upgrade-KTKUpdaterOnce.ps1"), "Upgrade-KTKUpdaterOnce.ps1");
     await include(path.join(sourceRoot, "scripts/Set-KTKLocalAIOptIn.ps1"), "Set-KTKLocalAIOptIn.ps1");
     await include(path.join(sourceRoot, "scripts/Install-KTKUserUpdater.ps1"), "Install-KTKUserUpdater.ps1");
     await include(path.join(sourceRoot, "scripts/Run-KTKUserUpdate.mjs"), "Run-KTKUserUpdate.mjs");

@@ -131,7 +131,7 @@ export function normalizePcInstallDiagnostics(raw) {
   } : null;
   const report = record(raw.user_runner_sync) ? raw.user_runner_sync : null;
   const rawCode = text(report?.code, 64);
-  const sync = report && /^(?:user_runner_[a-z_]{3,55}|approved_job_requeued|awaiting_user_login|no_prior_approved_job)$/.test(rawCode ?? "") ? {
+  const sync = report && /^(?:user_runner_[a-z_]{3,55}|approved_job_requeued|awaiting_user_login|no_prior_approved_job|updater_upgrade_only)$/.test(rawCode ?? "") ? {
     code: rawCode,
     version: /^0\.18\.[1-9][0-9]{0,3}$/.test(report.version ?? "") ? report.version : null,
     at: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(report.at ?? "") ? report.at : null,
@@ -141,6 +141,12 @@ export function normalizePcInstallDiagnostics(raw) {
   } : null;
   const systemReport = record(raw.system_task_diagnostic) ? raw.system_task_diagnostic : null;
   const reportTime = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value) ? value : null;
+  const upgrade = record(raw.updater_upgrade) ? raw.updater_upgrade : null;
+  const upgradeStatus = upgrade && /^0\.18\.[1-9][0-9]{0,3}$/.test(upgrade.version ?? "") && reportTime(upgrade.at) &&
+    ["upgraded", "failed"].includes(upgrade.status) ? {
+      version: upgrade.version, at: reportTime(upgrade.at), status: upgrade.status,
+      code: /^updater_oneshot_[a-z_]{3,55}$/.test(upgrade.code ?? "") ? upgrade.code : null,
+    } : null;
   const systemEventState = ["found", "none", "unavailable"].includes(systemReport?.task_events) ? systemReport.task_events : "unknown";
   const userAi = record(systemReport?.local_ai) ? systemReport.local_ai : null;
   const aiState = ["observed", "missing", "unavailable"].includes(userAi?.state) ? userAi.state : "unknown";
@@ -182,6 +188,7 @@ export function normalizePcInstallDiagnostics(raw) {
     task_event_result: taskEventState === "found" ? taskEventResult : null,
     mcp_directory_exists: bool(raw.mcp_directory_exists),
     updater_status: updater,
+    updater_upgrade: upgradeStatus,
     user_runner_sync: sync,
     system_task_diagnostic: systemDiag,
     strata_processes: running, strata_user_scope: "unknown_in_service_context",
