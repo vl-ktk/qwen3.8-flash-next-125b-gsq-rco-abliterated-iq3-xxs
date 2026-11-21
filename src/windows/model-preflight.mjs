@@ -33,18 +33,26 @@ export function normalizePcPreflight(raw, rawGpu) {
   if (!validRecord(raw)) throw Error("invalid_preflight_data");
   const ramTotal = finiteBytes(raw.ram_total_bytes);
   const ramFree = finiteBytes(raw.ram_free_bytes);
+  // Win32_ComputerSystem.TotalPhysicalMemory is usable memory, not the sum of
+  // installed DIMM capacities: hardware-reserved RAM must not fail a 64-GiB
+  // installed-memory requirement. Missing DIMM data is unknown, not a pass.
+  const measuredInstalled = finiteBytes(raw.ram_installed_bytes);
+  const ramInstalled = measuredInstalled !== null && (ramTotal === null || measuredInstalled >= ramTotal)
+    ? measuredInstalled : null;
+  const ramStatus = ramInstalled !== null ? (ramInstalled >= MODEL_TARGET.target_ram_bytes ? "pass" : "review")
+    : ramTotal === null ? "unknown" : ramTotal >= MODEL_TARGET.target_ram_bytes ? "pass" : "unknown";
   const gpu = validatedGpu(rawGpu);
   const highestVram = gpu.gpus.reduce((max, item) => Math.max(max, item.vram_total_bytes ?? 0), 0);
   const checks = [
     { name: "windows_x64", status: typeof raw.architecture === "string" ? (/64/.test(raw.architecture) ? "pass" : "review") : "unknown" },
-    { name: "ram_64_gib_target", status: ramTotal === null ? "unknown" : ramTotal >= MODEL_TARGET.target_ram_bytes ? "pass" : "review" },
+    { name: "ram_64_gib_target", status: ramStatus },
     { name: "nvidia_24_gib_target", status: gpu.status !== "ok" || gpu.gpus.every(item => item.vram_total_bytes === null) ? "unknown" : highestVram >= MODEL_TARGET.target_vram_bytes ? "pass" : "review" },
   ];
   return {
     status: checks.some(check => check.status === "unknown") ? "incomplete" : checks.some(check => check.status === "review") ? "review_required" : "target_profile_matched",
     os: { name: boundedString(raw.os), version: boundedString(raw.os_version, 64), architecture: boundedString(raw.architecture, 64) },
     cpu: { model: boundedString(raw.processor), cores: finiteBytes(raw.cores), threads: finiteBytes(raw.threads) },
-    ram: { total_bytes: ramTotal, free_bytes: ramTotal !== null && ramFree !== null && ramFree <= ramTotal ? ramFree : null },
+    ram: { total_bytes: ramTotal, installed_bytes: ramInstalled, free_bytes: ramTotal !== null && ramFree !== null && ramFree <= ramTotal ? ramFree : null },
     gpu, checks,
     execution_context: { session_zero: raw.session_zero === true, admin_token: raw.admin_token === true },
     note: "Hardware inventory only. CPU instruction support, CUDA execution, performance and model startup are not verified.",

@@ -11,6 +11,9 @@ const text = (v, max = 120) => typeof v === "string" && v.length > 0 && v.length
 const bool = v => typeof v === "boolean" ? v : null;
 const drive = v => typeof v === "string" && /^[A-Za-z]:$/.test(v) ? v.toUpperCase() : null;
 const cappedMemory = (total, free) => free !== null && total !== null && free <= total ? free : null;
+const REBOOT_SOURCES = new Set(["component_based_servicing", "windows_update", "pending_file_rename"]);
+const rebootSources = raw => bool(raw.pending_reboot) === true ? list(raw.pending_reboot_sources, 3)
+  .filter(source => REBOOT_SOURCES.has(source)) : [];
 
 export function normalizePcFullAudit(raw) {
   if (!record(raw)) throw Error("invalid_pc_full_audit");
@@ -18,6 +21,8 @@ export function normalizePcFullAudit(raw) {
   const name = text(raw.os, 160);
   const isWin11 = build === null || !name ? null : /Windows 11/i.test(name) && build >= 22000;
   const total = bytes(raw.ram_total_bytes);
+  const measuredInstalled = bytes(raw.ram_installed_bytes);
+  const installed = measuredInstalled !== null && (total === null || measuredInstalled >= total) ? measuredInstalled : null;
   const free = cappedMemory(total, bytes(raw.ram_free_bytes));
   const committed = bytes(raw.committed_bytes);
   const limit = bytes(raw.commit_limit_bytes);
@@ -25,10 +30,11 @@ export function normalizePcFullAudit(raw) {
     status: name && isWin11 !== null && total !== null ? "observed" : "incomplete",
     os: { name, version: text(raw.os_version, 48), build, architecture: text(raw.architecture, 48), windows_11: isWin11 },
     cpu: { model: text(raw.processor, 160), cores: integer(raw.cores, 256), threads: integer(raw.threads, 1024), avx2: "not_tested" },
-    ram: { total_bytes: total, free_bytes: free, committed_bytes: committed, commit_limit_bytes: limit !== null && committed !== null && limit >= committed ? limit : null },
+    ram: { total_bytes: total, installed_bytes: installed, free_bytes: free, committed_bytes: committed, commit_limit_bytes: limit !== null && committed !== null && limit >= committed ? limit : null },
     pagefiles: list(raw.pagefiles, 8).map(item => ({ allocated_bytes: integer(item?.allocated_mb, 2 ** 32) === null ? null : integer(item.allocated_mb, 2 ** 32) * 1024 ** 2,
       used_bytes: integer(item?.used_mb, 2 ** 32) === null ? null : integer(item.used_mb, 2 ** 32) * 1024 ** 2 })),
     pending_reboot: bool(raw.pending_reboot),
+    pending_reboot_sources: rebootSources(raw),
     execution: { session_zero: bool(raw.session_zero), admin_token: bool(raw.admin_token) },
     note: "Windows 11 is the recorded target. A Windows 10 MCP host is not proof of friend-PC readiness; CPU instructions and CUDA execution are untested.",
   };
@@ -116,7 +122,7 @@ export function normalizePcInstallDiagnostics(raw) {
   } : null;
   return {
     status: bool(raw.pending_reboot) === null ? "incomplete" : "observed",
-    pending_reboot: bool(raw.pending_reboot), services,
+    pending_reboot: bool(raw.pending_reboot), pending_reboot_sources: rebootSources(raw), services,
     user_updater_task: text(raw.user_task_status, 40) ?? "unknown",
     mcp_directory_exists: bool(raw.mcp_directory_exists),
     updater_status: updater,
@@ -133,10 +139,17 @@ export function buildPcReadinessReport({ full, gpu, storage, memory, install }) 
     install_diagnostics: install?.status ?? "unavailable" };
   const blockers = [];
   const actions = [];
-  const unknown = Object.values(evidence).some(s => s !== "observed");
+  let unknown = Object.values(evidence).some(s => s !== "observed");
   if (full?.os?.windows_11 === false) blockers.push("target_requires_windows_11");
   if (full?.os?.architecture && !/64/.test(full.os.architecture)) blockers.push("windows_x64_required");
-  if (full?.ram?.total_bytes !== null && full?.ram?.total_bytes !== undefined && full.ram.total_bytes < MODEL_TARGET.target_ram_bytes) blockers.push("ram_below_target");
+  if (full?.ram?.installed_bytes !== null && full?.ram?.installed_bytes !== undefined) {
+    if (full.ram.installed_bytes < MODEL_TARGET.target_ram_bytes) blockers.push("ram_below_target");
+  } else if (full?.ram?.total_bytes !== null && full?.ram?.total_bytes !== undefined && full.ram.total_bytes < MODEL_TARGET.target_ram_bytes) {
+    // Older installed packages have only usable RAM. Do not treat a small
+    // hardware reservation as proven physical DIMM shortfall.
+    actions.push("verify_installed_ram");
+    unknown = true;
+  }
   const gpuTotals = gpu?.gpus?.map(g => g.vram_total_bytes).filter(v => v !== null) ?? [];
   if (gpuTotals.length && Math.max(...gpuTotals) < MODEL_TARGET.target_vram_bytes) blockers.push("gpu_below_target");
   if (gpu?.nvidia_status === "ok" && !gpuTotals.length) actions.push("verify_nvidia_vram");
