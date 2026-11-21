@@ -14,6 +14,14 @@ const cappedMemory = (total, free) => free !== null && total !== null && free <=
 const REBOOT_SOURCES = new Set(["component_based_servicing", "windows_update", "pending_file_rename"]);
 const rebootSources = raw => bool(raw.pending_reboot) === true ? list(raw.pending_reboot_sources, 3)
   .filter(source => REBOOT_SOURCES.has(source)) : [];
+const GPU_PROBE_REASONS = new Set(["nvidia_smi_timeout", "nvidia_smi_access_denied", "nvidia_smi_nonzero_exit",
+  "nvidia_smi_failed", "nvidia_nvml_driver_mismatch", "nvidia_nvml_library_unavailable",
+  "nvidia_nvml_permission_denied", "nvidia_nvml_no_devices", "nvidia_nvml_initialization_failed",
+  "invalid_gpu_output", "not_attempted"]);
+const gpuAttempts = raw => list(raw?.attempts, 2).filter(a => record(a) && ["system32", "nvsmi"].includes(a.location))
+  .map(a => ({ location: a.location,
+    full_reason: GPU_PROBE_REASONS.has(a.full_reason) ? a.full_reason : "unknown",
+    basic_reason: GPU_PROBE_REASONS.has(a.basic_reason) ? a.basic_reason : "unknown" }));
 
 export function normalizePcFullAudit(raw) {
   if (!record(raw)) throw Error("invalid_pc_full_audit");
@@ -58,6 +66,7 @@ export function normalizePcGpuAudit(raw, nvidia) {
     status: nvidia?.status === "ok" ? "observed" : "incomplete",
     nvidia_status: nvidia?.status === "ok" ? "ok" : "unavailable",
     nvidia_reason: nvidia?.status === "ok" ? null : text(nvidia?.reason, 80) ?? "gpu_inventory_unavailable",
+    nvidia_attempts: nvidia?.status === "ok" ? [] : gpuAttempts(nvidia),
     gpus, display_drivers: displayDrivers,
     cuda_execution: "not_tested", cuda_engine_compatibility: "unknown",
     note: "Driver metadata and nvidia-smi do not prove CUDA execution. Windows WDDM may leave process-level VRAM unavailable.",

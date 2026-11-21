@@ -104,6 +104,23 @@ test("unverified disk mapping and missing sensors are unknown, not invented NVMe
   assert.ok(report.next_actions.includes("complete_missing_read_only_observations"));
 });
 
+test("GPU audit preserves only bounded safe NVIDIA probe categories", () => {
+  const gpu = normalizePcGpuAudit({ display_drivers: [] }, {
+    status: "unavailable", reason: "nvidia_nvml_initialization_failed", gpus: [],
+    attempts: [
+      { location: "system32", full_reason: "nvidia_nvml_initialization_failed", basic_reason: "not_attempted", stderr: "PRIVATE" },
+      { location: "nvsmi", full_reason: "nvidia_smi_nonzero_exit", basic_reason: "nvidia_smi_nonzero_exit" },
+      { location: "C:\\Users\\PRIVATE", full_reason: "PRIVATE", basic_reason: "PRIVATE" },
+    ],
+  });
+  assert.deepEqual(gpu.nvidia_attempts, [
+    { location: "system32", full_reason: "nvidia_nvml_initialization_failed", basic_reason: "not_attempted" },
+    { location: "nvsmi", full_reason: "nvidia_smi_nonzero_exit", basic_reason: "nvidia_smi_nonzero_exit" },
+  ]);
+  assert.doesNotMatch(JSON.stringify(gpu), /PRIVATE/);
+  assert.equal(gpu.cuda_execution, "not_tested");
+});
+
 test("slow disk provider never hides verified logical free space; verified NVMe requires separate partition mapping", async () => {
   const logical = { volumes: raw.pc_storage_audit.volumes.map(v => ({ drive: v.drive,
     total_bytes: v.total_bytes, free_bytes: v.free_bytes, filesystem: v.filesystem })) };

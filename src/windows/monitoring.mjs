@@ -65,7 +65,17 @@ function nvidiaFailureReason(error) {
   // Never return driver stderr, command paths or raw exception strings.
   if (error?.killed === true || error?.code === "ETIMEDOUT") return "nvidia_smi_timeout";
   if (error?.code === "EACCES" || error?.code === "EPERM") return "nvidia_smi_access_denied";
-  if (typeof error?.code === "number") return "nvidia_smi_nonzero_exit";
+  if (typeof error?.code === "number") {
+    // These fixed categories are useful for diagnosis without disclosing any
+    // raw driver stderr or paths from an untrusted subprocess.
+    const stderr = typeof error.stderr === "string" && Buffer.byteLength(error.stderr, "utf8") <= 16384 ? error.stderr : "";
+    if (/driver\s*\/\s*library version mismatch/i.test(stderr)) return "nvidia_nvml_driver_mismatch";
+    if (/unable to load nvml|could not load nvml|nvml library not found|couldn't find nvml/i.test(stderr)) return "nvidia_nvml_library_unavailable";
+    if (/insufficient permissions|permission denied|not permitted/i.test(stderr)) return "nvidia_nvml_permission_denied";
+    if (/no devices were found/i.test(stderr)) return "nvidia_nvml_no_devices";
+    if (/couldn't communicate with the nvidia driver|failed to initialize nvml/i.test(stderr)) return "nvidia_nvml_initialization_failed";
+    return "nvidia_smi_nonzero_exit";
+  }
   return "nvidia_smi_failed";
 }
 
@@ -74,39 +84,51 @@ function nvidiaFailureReason(error) {
 // may later add a verified driver-specific path if needed.
 export async function queryNvidiaGpus({ platform = process.platform, exists = stat, invoke = invokeNvidia, systemRoot = process.env.SystemRoot ?? "C:\\Windows", programFiles = process.env.ProgramFiles ?? "C:\\Program Files" } = {}) {
   if (platform !== "win32") return { status: "unavailable", reason: "not_windows", gpus: [] };
+  // Do not allow service environment variables to redirect probes into a
+  // writable directory. Both locations are protected Windows install roots.
+  if (typeof systemRoot !== "string" || !/^[a-z]:\\Windows\\?$/i.test(systemRoot)) systemRoot = "C:\\Windows";
+  if (typeof programFiles !== "string" || !/^[a-z]:\\Program Files\\?$/i.test(programFiles)) programFiles = "C:\\Program Files";
+  const nvsmiDirectory = path.win32.join(programFiles, "NVIDIA Corporation", "NVSMI");
   const choices = [
-    path.win32.join(systemRoot, "System32", "nvidia-smi.exe"),
-    path.win32.join(programFiles, "NVIDIA Corporation", "NVSMI", "nvidia-smi.exe"),
+    { location: "system32", file: path.win32.join(systemRoot, "System32", "nvidia-smi.exe") },
+    { location: "nvsmi", file: path.win32.join(nvsmiDirectory, "nvidia-smi.exe") },
   ];
-  let executable = null;
+  const executables = [];
   for (const candidate of choices) {
-    try { if ((await exists(candidate)).isFile()) { executable = candidate; break; } }
+    try { if ((await exists(candidate.file)).isFile()) executables.push(candidate); }
     catch { /* Try only the next trusted location. */ }
   }
-  if (!executable) return { status: "unavailable", reason: "nvidia_smi_not_found", gpus: [] };
-  const runQuery = fields => invoke(executable, ["--query-gpu=" + fields.join(","), "--format=csv,noheader,nounits"], {
+  if (!executables.length) return { status: "unavailable", reason: "nvidia_smi_not_found", gpus: [] };
+  // NVIDIA documents NVML both in System32 (DCH drivers) and under NVSMI
+  // (standard drivers). Keep a fixed protected PATH for its DLL lookup.
+  const runQuery = (executable, fields) => invoke(executable, ["--query-gpu=" + fields.join(","), "--format=csv,noheader,nounits"], {
     windowsHide: true, shell: false, timeout: 8000, maxBuffer: 16384, encoding: "utf8",
-    env: { SystemRoot: systemRoot, WINDIR: systemRoot, PATH: [path.win32.join(systemRoot, "System32"), systemRoot].join(";") },
+    env: { SystemRoot: systemRoot, WINDIR: systemRoot, PATH: [path.win32.join(systemRoot, "System32"), nvsmiDirectory, systemRoot].join(";") },
   });
-  let stdout;
-  try {
-    ({ stdout } = await runQuery(GPU_FIELDS));
-  } catch (error) {
-    const reason = nvidiaFailureReason(error);
-    if (reason !== "nvidia_smi_nonzero_exit") return { status: "unavailable", reason, gpus: [] };
-    // Some Windows/WDDM drivers reject optional telemetry counters while
-    // still providing GPU identity and total VRAM. Retry only a smaller
-    // fixed read-only query; never infer usage or CUDA capability.
+  const attempts = [];
+  for (const candidate of executables) {
+    let fullReason = null;
     try {
-      ({ stdout } = await runQuery(GPU_IDENTITY_FIELDS));
-      return { status: "ok", source: "nvidia-smi-basic", telemetry_status: "unavailable",
-        gpus: parseNvidiaSmiOutput(stdout, { identityOnly: true }) };
-    } catch (basicError) {
-      return { status: "unavailable", reason: nvidiaFailureReason(basicError), gpus: [] };
+      const { stdout } = await runQuery(candidate.file, GPU_FIELDS);
+      return { status: "ok", source: "nvidia-smi", gpus: parseNvidiaSmiOutput(stdout) };
+    } catch (error) {
+      fullReason = error?.message === "invalid_gpu_output" ? "invalid_gpu_output" : nvidiaFailureReason(error);
     }
+    let basicReason = "not_attempted";
+    if (fullReason === "nvidia_smi_nonzero_exit" || fullReason === "invalid_gpu_output") {
+      // Unsupported optional telemetry may not affect GPU identity and VRAM.
+      try {
+        const { stdout } = await runQuery(candidate.file, GPU_IDENTITY_FIELDS);
+        return { status: "ok", source: "nvidia-smi-basic", telemetry_status: "unavailable",
+          gpus: parseNvidiaSmiOutput(stdout, { identityOnly: true }) };
+      } catch (error) {
+        basicReason = error?.message === "invalid_gpu_output" ? "invalid_gpu_output" : nvidiaFailureReason(error);
+      }
+    }
+    attempts.push({ location: candidate.location, full_reason: fullReason, basic_reason: basicReason });
   }
-  try { return { status: "ok", source: "nvidia-smi", gpus: parseNvidiaSmiOutput(stdout) }; }
-  catch { return { status: "unavailable", reason: "invalid_gpu_output", gpus: [] }; }
+  const last = attempts.at(-1);
+  return { status: "unavailable", reason: last?.basic_reason !== "not_attempted" ? last.basic_reason : last?.full_reason ?? "nvidia_smi_failed", gpus: [], attempts };
 }
 
 // PowerShell's script produces known read-only CIM data; this layer normalizes
