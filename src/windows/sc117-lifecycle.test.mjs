@@ -1,0 +1,96 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createSc117ManualLifecycle, createSc117StrataEngine } from "./sc117-lifecycle.mjs";
+
+const owned = { ownerId: "a".repeat(32), instanceId: "b".repeat(32) };
+function mockEngine({ verifyFails = false, stopFails = false } = {}) {
+  const calls = [];
+  const engine = {
+    start: async () => { calls.push("start"); return owned; },
+    verify: async () => { calls.push("verify"); if (verifyFails) throw Error("verify_failed"); },
+    generate: async (_handle, prompt) => { calls.push("generate"); return { text: prompt.toUpperCase() }; },
+    stop: async handle => { assert.equal(handle.ownerId, owned.ownerId); calls.push("stop");
+      return { state: stopFails ? "failed" : "stopped" }; },
+  };
+  return { calls, engine };
+}
+
+test("manual controller is unloaded and has no background start on status or request", async () => {
+  const { engine, calls } = mockEngine(), control = createSc117ManualLifecycle({ engine });
+  assert.deepEqual(control.status(), { state: "unloaded", model_loaded: false, active_requests: 0 });
+  await assert.rejects(control.generate({ prompt: "hello" }), /model_not_loaded/);
+  await assert.rejects(control.load(), /owner_approval_required/);
+  await assert.rejects(control.unload(), /owner_approval_required/);
+  assert.deepEqual(calls, []);
+});
+
+test("explicit load, bounded generation, and explicit owned unload", async () => {
+  const { engine, calls } = mockEngine(), control = createSc117ManualLifecycle({ engine });
+  assert.equal((await control.load({ ownerApproved: true })).state, "loaded");
+  assert.equal(control.status().model_loaded, true);
+  assert.deepEqual(await control.generate({ prompt: "ready" }), { text: "READY" });
+  assert.equal(control.status().state, "loaded");
+  assert.equal((await control.unload({ ownerApproved: true })).state, "unloaded");
+  assert.deepEqual(calls, ["start", "verify", "generate", "stop"]);
+  assert.equal(control.status().model_loaded, false);
+  await assert.rejects(control.generate({ prompt: "no auto-load" }), /model_not_loaded/);
+  await assert.rejects(control.generate({ prompt: "a".repeat(4097) }), /prompt_invalid/);
+  assert.deepEqual(calls, ["start", "verify", "generate", "stop"]);
+});
+
+test("unload drains an active request, rejects new requests, then exact-stops", async () => {
+  let finish;
+  const { engine, calls } = mockEngine();
+  engine.generate = async () => { calls.push("generate"); return new Promise(resolve => { finish = resolve; }); };
+  const control = createSc117ManualLifecycle({ engine });
+  await control.load({ ownerApproved: true });
+  const inFlight = control.generate({ prompt: "long generation" });
+  assert.equal(control.status().state, "busy");
+  const draining = control.unload({ ownerApproved: true });
+  assert.equal(control.status().state, "draining");
+  assert.equal(control.status().active_requests, 1);
+  await assert.rejects(control.generate({ prompt: "second" }), /generation_unavailable/);
+  assert.equal(calls.includes("stop"), false);
+  finish({ text: "finished" });
+  assert.deepEqual(await inFlight, { text: "finished" });
+  assert.equal((await draining).state, "unloaded");
+  assert.equal(calls.at(-1), "stop");
+});
+
+test("failed verify cleans up the exact runtime, does not claim success", async () => {
+  const { engine, calls } = mockEngine({ verifyFails: true });
+  const control = createSc117ManualLifecycle({ engine });
+  await assert.rejects(control.load({ ownerApproved: true }), /verify_failed/);
+  assert.deepEqual(calls, ["start", "verify", "stop"]);
+  assert.equal(control.status().state, "unloaded");
+});
+
+test("failed stop blocks any new load and preserves uncertain runtime", async () => {
+  const { engine, calls } = mockEngine({ stopFails: true });
+  const control = createSc117ManualLifecycle({ engine });
+  await control.load({ ownerApproved: true });
+  await assert.rejects(control.unload({ ownerApproved: true }), /manual_attention_required/);
+  assert.equal(control.status().state, "error");
+  assert.equal(control.status().model_loaded, "unknown");
+  await assert.rejects(control.load({ ownerApproved: true }), /load_not_allowed/);
+  assert.deepEqual(calls, ["start", "verify", "stop"]);
+});
+
+test("failed verification plus unconfirmed cleanup never claims unloaded", async () => {
+  const { engine } = mockEngine({ verifyFails: true, stopFails: true });
+  const control = createSc117ManualLifecycle({ engine });
+  await assert.rejects(control.load({ ownerApproved: true }), /cleanup_unconfirmed_manual_attention_required/);
+  assert.equal(control.status().model_loaded, "unknown");
+});
+
+test("invalid ownership and noninteractive Windows cannot start an engine", async () => {
+  const invalid = createSc117ManualLifecycle({ engine: { ...mockEngine().engine,
+    start: async () => ({ ownerId: "invalid", instanceId: "b".repeat(32) }) } });
+  await assert.rejects(invalid.load({ ownerApproved: true }), /start_unconfirmed_manual_attention_required/);
+  assert.equal(invalid.status().state, "error");
+
+  const adapter = createSc117StrataEngine({ platform: "linux", arch: "x64", localAppData: "/tmp/test",
+    resolveModelRoot: async () => { throw Error("must not read model"); },
+    invokeCommand: async () => { throw Error("must not run"); } });
+  await assert.rejects(adapter.start(), /interactive_windows_user_required/);
+});

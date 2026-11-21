@@ -15,6 +15,7 @@ const SOURCE_FILES = Object.freeze([
   "src/windows/strata-installer.mjs", "src/windows/strata-runtime.lock.json",
   "src/windows/sc117-model.mjs", "src/windows/sc117-model.lock.json",
   "src/windows/sc117-inference.mjs",
+  "src/windows/sc117-lifecycle.mjs",
   "src/windows/local-ai-setup.mjs",
   "src/windows/local-ai-remote.mjs",
   "src/windows/remote-update.mjs",
