@@ -326,7 +326,9 @@ jobs:
             if ((Get-Service 'KTKQwenUpdater' -ErrorAction Stop).Status -ne 'Running') { throw 'Diagnostic unexpectedly stopped updater service' }
             if (-not (Test-Path -LiteralPath $previousSentinel -PathType Leaf) -or
                 (Get-Content -LiteralPath $previousSentinel -Raw) -cne 'KEEP_EXISTING_UPDATER_ROLLBACK') { throw 'Diagnostic unexpectedly rotated updater service' }
-            $env:TEST_UPDATER_EXPECTED_STATUS = 'updated'
+            # The diagnostic deliberately does not restart the service, so its
+            # in-memory state remains idle despite the synthetic on-disk fixture.
+            $env:TEST_UPDATER_EXPECTED_STATUS = 'idle'
             & 'candidate/extracted/bin/node.exe' $smoke
             if ($LASTEXITCODE -ne 0) { throw 'KTK upgraded updater HMAC health failed' }
             if (Get-ScheduledTask -TaskName 'KTKQwenUpdaterIntegrityOnce039' -ErrorAction SilentlyContinue) { throw 'KTK diagnostic task was not removed' }
