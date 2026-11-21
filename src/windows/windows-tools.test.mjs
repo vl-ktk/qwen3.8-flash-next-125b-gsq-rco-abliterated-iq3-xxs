@@ -120,6 +120,31 @@ test("PowerShell failure and malformed output do not disclose stderr or command"
   await assert.rejects(() => runPowerShellQuery("process_list", {}, { platform: "win32", invoke: async () => ({ stdout: "not JSON" }) }), /powershell_unavailable/);
 });
 
+test("LocalService event diagnostics are read-only, bounded and independently normalized", async () => {
+  let source = "";
+  await runPowerShellQuery("pc_user_task_status", {}, { platform: "win32",
+    invoke: async (_exe, args, options) => {
+      source = Buffer.from(args[4], "base64").toString("utf16le");
+      assert.equal(options.timeout, 9000);
+      assert.equal(options.shell, false);
+      return { stdout: JSON.stringify({ user_task_status: "not_found", task_event_state: "none" }) };
+    },
+  });
+  assert.match(source, /Microsoft-Windows-TaskScheduler\/Operational/);
+  assert.match(source, /Get-WinEvent -FilterHashtable/);
+  assert.match(source, /TaskName/);
+  assert.doesNotMatch(source, /Write-Output.*Get-WinEvent/);
+  const registry = createWindowsToolRegistry({ runWindowsQuery: async name => name === "pc_user_task_status" ?
+    { user_task_status: "not_found", task_event_state: "found", task_event_id: 203,
+      task_event_utc: "2026-11-21T18:29:00.0000000Z", task_event_result: 2147942402,
+      message: "PRIVATE_TASK_HISTORY" } :
+    { pending_reboot: false, services: [] } });
+  const result = await registry.call("pc_install_diagnostics", {});
+  assert.equal(result.task_event_id, 203);
+  assert.equal(result.task_event_result, 2147942402);
+  assert.doesNotMatch(JSON.stringify(result), /PRIVATE_TASK_HISTORY/);
+});
+
 async function tempRoots(t) {
   const base = await mkdtemp(path.join(os.tmpdir(), "qwen-mcp-allowlist-"));
   t.after(() => rm(base, { recursive: true, force: true }));
