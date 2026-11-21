@@ -1,3 +1,17 @@
+# HANDOFF — 21.11.2026 21:02 UTC: 0.18.38 на ПК, KTK работает, SYSTEM rotation ОТКЛОНЕНА
+
+**Источник:** GitHub main, исправление PR #100 code commit `7728a66b9ca228bdecb79b35496ae2528472c8dc`, Git rollback к `0efc5d610fe36cb80047bc4645d98e19de285e72` (.37 с предыдущим HANDOFF). **Проверено:** 261/261 локально, Windows PR CI 6/6, Edge PASS, GitHub release CI 3/3. Релиз `ktk-update-v0.18.38` ZIP SHA-256 `01d80c722535e9c126e1b7e1c3834e62ce1d7a53f22710baccc45c4fd5c5fbec`, тестовый неподписанный EXE SHA `4a8184407039b3c52292076ecb517061c08dd358eb27cea03ad7ac1e4ad62c6f`.
+
+**Cloudflare:** Worker `qwen125b-mcp` активная версия `7d4365f2-7a6c-4ff3-8fe4-b97b5d14b318`, deployment `0066e06f-0c7e-4eda-9fdf-1ce2c3c9cc90`, 100%, все 7 bindings сохранены, в каталоге 18 версий. Worker rollback к v37 `9a2b54b9-aeab-4abf-b2a2-01b55706eb09` / deployment `8c6204f6-a597-4f84-a7a8-2c3796547a53`.
+
+**ПК друга ALEX/Саша:** update_status `updated/0.18.38` в 21:01:19Z; admin_status `installed_version=0.18.38`; MCP ready; все KTKQwenMCP/Tunnel/Updater Running/Automatic. Новый user/model job, модель, CUDA-инференс и Windows reboot не запускали. Историческая попытка Strata в 19:12:39Z: `failed/repairable/strata_command_failed`; модель/полные веса НЕ подтверждены. `pending_reboot` Windows Update не связан с доказанной ошибкой.
+
+**Результат исправления:** у .34-.36 `$public`/`$release` ошибочно находились внутри `if ($doLocalAI)`, поэтому при KTK-only обновлении оба receipt отсутствовали. В .38 папка/staging отделены от модели. Теперь реальные отчёты появились: `updater_receipt_probe.registration=readable_valid`, `completion=readable_valid`; регистрация `status=scheduled` в 21:01:06Z; **запущенная** однократная SYSTEM-задача записала финальное `status=failed`, `code=updater_oneshot_task_untrusted` в 21:01:20Z. Это отказ собственного safety-check, НЕ успешное обновление службы. Ограниченный read-only Get-ScheduledTask в MCP всё ещё `state=unavailable` (9s timeout); нельзя утверждать, что задача сейчас существует или удалена.
+
+**Следующая задача:** не запускать повторно SYSTEM-задачу и не снижать проверку безопасности вслепую. В `scripts/Upgrade-KTKUpdaterOnce.ps1` ошибка `updater_oneshot_task_untrusted` возникает только при несоответствии одного из четырёх условий: количество Actions, фиксированный исполняемый PowerShell, точное поле Arguments или Principal.UserId (ожидается SYSTEM/SID). Нужно безопасно установить **какое именно** условие отличается на ПК, например фиксированной ограниченной телеметрией без строк команд, путей, имён пользователей, секретов и без новых глобальных механизмов. Лишь затем точечная правка/Windows CI и отдельно проверенная ротация KTKUpdater. Не обходить integrity-gate; не перезапускать модель, не качать ~77GB, не менять ACL/секреты/Windows. Последний `local_ai_install_status=not_started` — устаревшая схема и не доказывает отсутствие сохранённых весов.
+
+---
+
 # HANDOFF — KTK Qwen Windows Local AI — 21.11.2026
 
 ## Сейчас: 20:46 UTC — диагностическая 0.18.37 установлена, модель НЕ подтверждена
