@@ -4,12 +4,31 @@ import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { checkUserUpdateJob, verifyUserRelease, runUserUpdate } from "./Run-KTKUserUpdate.mjs";
+import { checkUserUpdateJob, verifyUserRelease, runUserUpdate, recordUserTaskFailure } from "./Run-KTKUserUpdate.mjs";
 
 const digest = value => createHash("sha256").update(value).digest("hex");
 const job = { schema: 1, version: "0.18.7", manifest_sha256: "a".repeat(64), attempt: "b".repeat(32) };
 const local = "C:\\Users\\Vlad\\AppData\\Local";
 const data = "C:\\ProgramData";
+
+test("original-user entrypoint reports bounded early errors, never secrets or SYSTEM paths", async () => {
+  const writes = [];
+  const inspect = async () => { throw Object.assign(Error("missing"), { code: "ENOENT" }); };
+  const fake = { platform: "win32", localAppData: local, inspect, makeDir: async () => {},
+    read: async () => { throw Object.assign(Error("missing"), { code: "ENOENT" }); },
+    write: async (...args) => { writes.push(args); }, now: () => Date.parse("2026-11-21T16:00:00Z") };
+  assert.equal(await recordUserTaskFailure({ code: "EACCES", message: "C:\\PRIVATE\\secret" }, fake), true);
+  assert.equal(writes.length, 1);
+  const value = JSON.parse(writes[0][1]);
+  assert.equal(value.code, "local_ai_user_file_access_denied");
+  assert.equal(value.phase, "entrypoint");
+  assert.equal(value.status, "failed");
+  assert.doesNotMatch(JSON.stringify(value), /PRIVATE|secret/i);
+  assert.equal(await recordUserTaskFailure(Error("sensitive"), { ...fake, localAppData: "C:\\Windows\\System32\\config\\systemprofile" }), false);
+  assert.equal(writes.length, 1);
+  assert.equal(await recordUserTaskFailure({ code: "EACCES" }, { ...fake, inspect: async () => ({ isDirectory: () => true, isSymbolicLink: () => true }) }), false);
+  assert.equal(writes.length, 1);
+});
 
 test("user updater accepts only fixed release metadata, no commands or paths", () => {
   assert.deepEqual(checkUserUpdateJob(job), job);
