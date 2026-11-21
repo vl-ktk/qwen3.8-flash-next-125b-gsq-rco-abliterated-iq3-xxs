@@ -141,7 +141,8 @@ $timer.Add_Tick({
                 $state.Text = if ($phaseNames.ContainsKey($phase)) { $phaseNames[$phase] } else { 'Этап: ' + $phase }
                 if ($phase -eq 'preflight_complete' -and $null -ne $current.detail) {
                     $diskList = @($current.detail.drives | ForEach-Object { '{0} {1} ГиБ' -f $_.drive, $_.free_gib }) -join ', '
-                    $hardware.Text = ('RAM: {0} ГиБ, VRAM: {1} ГиБ; диски: {2}' -f $current.detail.ram_gib, $current.detail.vram_gib, $diskList)
+                    $vramLabel = if ($null -ne $current.detail.vram_gib) { "$($current.detail.vram_gib) ГиБ" } else { 'пока не подтверждена' }
+                    $hardware.Text = ('RAM: {0} ГиБ, VRAM: {1}; диски: {2}' -f $current.detail.ram_gib, $vramLabel, $diskList)
                     $download.Text = ('Ожидаемая загрузка: ~{0:N1} ГБ (с учётом файлов MTP)' -f ([double]$current.detail.download_bytes / 1e9))
                 }
                 if ($null -ne $current.detail -and $current.detail.PSObject.Properties.Name -contains 'bytes_total' -and $current.detail.bytes_total -gt 0) {

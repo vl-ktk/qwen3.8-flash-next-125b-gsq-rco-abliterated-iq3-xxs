@@ -169,6 +169,40 @@ test("preparation only requests extra read-only Windows evidence when nvidia-smi
   assert.deepEqual(calls.sort(), ["pc_preflight", "storage_check"]);
 });
 
+test("GUI continues pinned download on corroborated 3090 Ti when nvidia-smi fails, but still requires inference", async t => {
+  const valid = await inventory();
+  const fallback = async () => ({
+    pc: { ...valid.pc, gpu: { status: "unavailable", reason: "nvidia_smi_nonzero_exit", gpus: [] } },
+    storage: valid.storage,
+    gpuAudit: { display_drivers: [{ name: "NVIDIA GeForce RTX 3090 Ti", driver_version: "32.0.16.1088" }] },
+    installAudit: { cuda_driver_dll_present: true },
+  });
+  const events = [];
+  const f = await fixture(t, { inventory: fallback,
+    reportFactory: async () => ({ status: value => events.push(value), result: async () => {} }),
+    testInference: async () => { f.calls.push("inference"); throw Object.assign(Error("cuda_failure"), { code: "sc117_runtime_generation_not_ready" }); },
+  });
+  await assert.rejects(runLocalAiSetup(f.opts), /generation_not_ready/);
+  assert.deepEqual(f.calls, ["lock", "strata", "model", "inference", "unlock"]);
+  const preflight = events.find(event => event.phase === "preflight_complete");
+  assert.equal(preflight.detail.gpu, "nvidia_3090ti_display_metadata_only");
+  assert.equal(preflight.detail.vram_gib, null);
+  assert.equal(preflight.detail.cuda_execution, "not_tested");
+  assert.equal(events.some(event => event.phase === "complete"), false);
+});
+
+test("GUI rejects unknown GPU or missing CUDA driver before download even if display reports NVIDIA", async t => {
+  const valid = await inventory();
+  const base = { pc: { ...valid.pc, gpu: { status: "unavailable", gpus: [] } }, storage: valid.storage,
+    gpuAudit: { display_drivers: [{ name: "NVIDIA GeForce RTX 3090 Ti", driver_version: "32.0.16.1088" }] } };
+  const f = await fixture(t, { inventory: async () => ({ ...base, installAudit: { cuda_driver_dll_present: false } }) });
+  await assert.rejects(runLocalAiSetup(f.opts), /display_or_cuda_driver_unverified/);
+  assert.deepEqual(f.calls, ["lock", "unlock"]);
+  const report = JSON.parse(await readFile(path.join(f.statusDir, "result.json"), "utf8"));
+  assert.equal(report.status, "failed");
+  assert.equal(report.phase, "preflight");
+});
+
 test("one action runs A>B>C>D and records success with no credentials", async t => {
   const f = await fixture(t);
   const result = await runLocalAiSetup(f.opts);

@@ -141,12 +141,17 @@ export async function runLocalAiSetup({ approved = false, platform = process.pla
     };
     await reporter.result({ status: "running", phase: "preflight", code: "localai_in_progress" });
     await update("preflight", 1);
-    const { pc, storage } = await inventory();
-    const hardware = assertLocalAiHardware(pc, storage);
-    const matchingGpu = pc.gpu.gpus.find(gpu => Number.isSafeInteger(gpu.vram_total_bytes) && gpu.vram_total_bytes >= 20 * GIB);
+    const { pc, storage, gpuAudit, installAudit } = await inventory();
+    // The native GUI must not block a safe, resumable file download solely
+    // because nvidia-smi fails. Accept only the same narrowly corroborated
+    // RTX 3090 Ti + CUDA driver DLL used by the download-only user task.
+    // This does NOT certify CUDA: the mandatory real inference-and-stop test
+    // below remains the only way the installer can return PASS.
+    const hardware = assertLocalAiPreparationHardware(pc, storage, gpuAudit, installAudit);
+    const matchingGpu = pc.gpu?.gpus?.find(gpu => Number.isSafeInteger(gpu.vram_total_bytes) && gpu.vram_total_bytes >= 20 * GIB);
     const drives = storage.volumes.filter(v => ["C:", "D:"].includes(v.drive) && Number.isSafeInteger(v.free_bytes))
       .map(v => ({ drive: v.drive, free_gib: Math.floor(v.free_bytes / GIB) }));
-    await update("preflight_complete", 5, { ...hardware, vram_gib: Math.floor(matchingGpu.vram_total_bytes / GIB),
+    await update("preflight_complete", 5, { ...hardware, vram_gib: matchingGpu ? Math.floor(matchingGpu.vram_total_bytes / GIB) : null,
       drives, download_bytes: sc117Plan().model_and_mtp_bytes });
 
     stage = "strata";
