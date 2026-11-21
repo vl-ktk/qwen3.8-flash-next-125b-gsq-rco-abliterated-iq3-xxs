@@ -287,6 +287,8 @@ jobs:
             if ($consentJson.schema -ne 1 -or $consentJson.enabled -ne $false) { throw 'MCP-only consent was changed' }
             # A one-time SYSTEM task reports only fixed integrity booleans.
             # It MUST NOT rotate the updater or enqueue a model/user task.
+            $previousSentinel = Join-Path $previous 'integrity-diagnostic-sentinel.txt'
+            [IO.File]::WriteAllText($previousSentinel, 'KEEP_EXISTING_UPDATER_ROLLBACK')
             $release = Join-Path $data 'public\release-0.18.39'
             New-Item -ItemType Directory -Path $release -ErrorAction Stop | Out-Null
             Copy-Item -Path 'candidate/extracted/*' -Destination $release -Recurse -Force -ErrorAction Stop
@@ -318,7 +320,8 @@ jobs:
                 $result.integrity_checks.principal_literal -ne $true -or
                 $result.integrity_checks.principal_resolves_system -ne $true) { throw 'KTK one-shot integrity diagnostic contract failed' }
             if ((Get-Service 'KTKQwenUpdater' -ErrorAction Stop).Status -ne 'Running') { throw 'Diagnostic unexpectedly stopped updater service' }
-            if (Test-Path -LiteralPath (Join-Path $env:ProgramFiles 'KTK\Updater.previous')) { throw 'Diagnostic unexpectedly rotated updater service' }
+            if (-not (Test-Path -LiteralPath $previousSentinel -PathType Leaf) -or
+                (Get-Content -LiteralPath $previousSentinel -Raw) -cne 'KEEP_EXISTING_UPDATER_ROLLBACK') { throw 'Diagnostic unexpectedly rotated updater service' }
             $env:TEST_UPDATER_EXPECTED_STATUS = 'updated'
             & 'candidate/extracted/bin/node.exe' $smoke
             if ($LASTEXITCODE -ne 0) { throw 'KTK upgraded updater HMAC health failed' }
