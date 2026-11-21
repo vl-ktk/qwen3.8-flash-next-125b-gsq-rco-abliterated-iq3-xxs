@@ -62,8 +62,8 @@ export async function runLocalAiUserJob({ platform = process.platform, arch = pr
   try {
     const checkHardware = preflight ?? (async () => {
       const setup = await import("./runtime/local-ai-setup.mjs");
-      const { pc, storage } = await setup.queryLocalAiPreflight();
-      return setup.assertLocalAiHardware(pc, storage);
+      const evidence = await setup.queryLocalAiPreflight();
+      return setup.assertLocalAiPreparationHardware(evidence.pc, evidence.storage, evidence.gpuAudit, evidence.installAudit);
     });
     await report("status", { status: "running", phase: "read_only_hardware_preflight" });
     await checkHardware();
