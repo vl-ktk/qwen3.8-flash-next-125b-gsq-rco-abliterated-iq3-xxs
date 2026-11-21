@@ -78,6 +78,28 @@ test("user runner diagnostic reveals only a bounded scheduler result, not owner/
     user_runner_sync: { code: "SECRET\\nC:\\", task_state: "Running" } }).user_runner_sync, null);
 });
 
+test("LocalService Scheduler fallback returns only fixed event ID, time and result", () => {
+  const base = raw.pc_install_diagnostics;
+  const valid = normalizePcInstallDiagnostics({ ...base, user_task_status: "not_found",
+    task_event_state: "found", task_event_id: 101,
+    task_event_utc: "2026-11-21T18:15:01.0000000Z", task_event_result: 2147942402,
+    task_event_message: "SECRET_USER C:\\personal\\file" });
+  assert.equal(valid.user_updater_task, "not_found"); // Independent LocalService visibility.
+  assert.equal(valid.task_event_state, "found");
+  assert.equal(valid.task_event_id, 101);
+  assert.equal(valid.task_event_utc, "2026-11-21T18:15:01.0000000Z");
+  assert.equal(valid.task_event_result, 2147942402);
+  assert.doesNotMatch(JSON.stringify(valid), /SECRET_USER|personal/);
+  const invalid = normalizePcInstallDiagnostics({ ...base, task_event_state: "found",
+    task_event_id: 999, task_event_utc: "SECRET_USER", task_event_result: "PATH_SECRET" });
+  assert.equal(invalid.task_event_id, null);
+  assert.equal(invalid.task_event_utc, null);
+  assert.equal(invalid.task_event_result, null);
+  const none = normalizePcInstallDiagnostics({ ...base, task_event_state: "none", task_event_id: 101 });
+  assert.equal(none.task_event_state, "none");
+  assert.equal(none.task_event_id, null);
+});
+
 test("PC performance advisor is read-only, reports RAM/VRAM pressure and refuses fictitious cleanups", async () => {
   const ok = normalize();
   const expected = buildPcPerformanceRecommendations(ok);

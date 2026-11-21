@@ -139,10 +139,20 @@ export function normalizePcInstallDiagnostics(raw) {
     task_last_result: integer(report.task_last_result, 0xFFFFFFFF),
     task_last_run_utc: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(report.task_last_run_utc ?? "") ? report.task_last_run_utc : null,
   } : null;
+  // Scheduler Operational log is only a bounded fallback when the SYSTEM
+  // updater's older in-memory task inspector has not been restarted.
+  const taskEventState = ["found", "none", "unavailable"].includes(raw.task_event_state) ? raw.task_event_state : "unknown";
+  const taskEventId = [100, 101, 102, 103, 200, 201, 203].includes(raw.task_event_id) ? raw.task_event_id : null;
+  const taskEventUtc = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(raw.task_event_utc ?? "") ? raw.task_event_utc : null;
+  const taskEventResult = integer(raw.task_event_result, 0xFFFFFFFF);
   return {
     status: bool(raw.pending_reboot) === null ? "incomplete" : "observed",
     pending_reboot: bool(raw.pending_reboot), pending_reboot_sources: rebootSources(raw), services,
     user_updater_task: text(raw.user_task_status, 40) ?? "unknown",
+    task_event_state: taskEventState,
+    task_event_id: taskEventState === "found" ? taskEventId : null,
+    task_event_utc: taskEventState === "found" ? taskEventUtc : null,
+    task_event_result: taskEventState === "found" ? taskEventResult : null,
     mcp_directory_exists: bool(raw.mcp_directory_exists),
     updater_status: updater,
     user_runner_sync: sync,

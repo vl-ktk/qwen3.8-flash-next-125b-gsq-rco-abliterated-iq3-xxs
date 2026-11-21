@@ -309,7 +309,28 @@ try {
   $task = Get-ScheduledTask -TaskName 'KTKQwenUserUpdater' -ErrorAction SilentlyContinue
   if ($task) { $taskStatus = $task.State.ToString() } else { $taskStatus = 'not_found' }
 } catch {}
-[pscustomobject]@{ user_task_status=$taskStatus } | ConvertTo-Json -Depth 3 -Compress
+# LocalService may not enumerate another user's task. Look only for the fixed
+# KTK task in a bounded, read-only Scheduler event sample. Do not return event
+# XML, messages, user identities, paths, or arbitrary task names.
+$out = [ordered]@{ user_task_status=$taskStatus; task_event_state='none' }
+try {
+  $filter=@{LogName='Microsoft-Windows-TaskScheduler/Operational';Id=@(100,101,102,103,200,201,203);StartTime=(Get-Date).AddHours(-6)}
+  foreach ($event in @(Get-WinEvent -FilterHashtable $filter -MaxEvents 100 -ErrorAction Stop)) {
+    $data=@{}
+    foreach ($field in @(([xml]$event.ToXml()).Event.EventData.Data)) {
+      if ($field.Name -in @('TaskName','ResultCode','ErrorCode')) { $data[[string]$field.Name]=[string]$field.'#text' }
+    }
+    if ($data.TaskName -cne '\\KTKQwenUserUpdater') { continue }
+    $out.task_event_state='found'
+    $out.task_event_id=[int]$event.Id
+    $out.task_event_utc=$event.TimeCreated.ToUniversalTime().ToString('o')
+    $code=[string]$(if ($data.ContainsKey('ResultCode')) { $data.ResultCode } else { $data.ErrorCode })
+    if ($code -cmatch '^0x[0-9A-Fa-f]{1,8}$') { $out.task_event_result=[Convert]::ToInt64($code.Substring(2),16) }
+    elseif ($code -cmatch '^\\d{1,10}$' -and [long]$code -le 4294967295) { $out.task_event_result=[long]$code }
+    break
+  }
+} catch { $out.task_event_state='unavailable' }
+[pscustomobject]$out | ConvertTo-Json -Depth 3 -Compress
 `,
 });
 
@@ -574,7 +595,9 @@ export function createWindowsToolRegistry({ allowedFileRoots = [], runWindowsQue
       const machine = await runWindowsQuery(name, {});
       let task = null;
       try { task = await runWindowsQuery("pc_user_task_status", {}); } catch { /* Unknown task state; retain machine facts. */ }
-      return normalizePcInstallDiagnostics({ ...machine, user_task_status: task?.user_task_status ?? machine?.user_task_status });
+      return normalizePcInstallDiagnostics({ ...machine, user_task_status: task?.user_task_status ?? machine?.user_task_status,
+        task_event_state: task?.task_event_state, task_event_id: task?.task_event_id,
+        task_event_utc: task?.task_event_utc, task_event_result: task?.task_event_result });
     }
     throw safeError("unknown_tool");
   };
