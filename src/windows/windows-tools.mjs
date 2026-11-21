@@ -296,9 +296,30 @@ try {
     }
   }
 } catch {}
+$systemTaskDiag = $null
+try {
+  # Produced only by the verified SYSTEM release child. The KTK public folder
+  # is Users-read-only; this service never writes to it or reads user logs.
+  $taskDiagPath = Join-Path $env:ProgramData 'KTK\\Updater\\public\\user-task-diagnostic.json'
+  $taskDiagItem = Get-Item -LiteralPath $taskDiagPath -ErrorAction SilentlyContinue
+  if ($taskDiagItem -and $taskDiagItem.Length -gt 0 -and $taskDiagItem.Length -le 2048 -and
+      ($taskDiagItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) {
+    $receipt = Get-Content -LiteralPath $taskDiagPath -Raw -ErrorAction Stop | ConvertFrom-Json
+    if ($receipt.schema -eq 1) {
+      $systemTaskDiag = [pscustomobject]@{ version=$receipt.version; at=$receipt.at
+        task_check=$receipt.task_check; task_state=$receipt.task_state
+        task_binary_present=$receipt.task_binary_present; task_entry_present=$receipt.task_entry_present
+        task_last_info=$receipt.task_last_info; task_last_result=$receipt.task_last_result
+        task_last_run_utc=$receipt.task_last_run_utc; task_events=$receipt.task_events
+        task_event_id=$receipt.task_event_id; task_event_utc=$receipt.task_event_utc
+        task_event_result=$receipt.task_event_result }
+    }
+  }
+} catch {}
 [pscustomobject]@{ services=$services; pending_reboot=$pending; pending_reboot_sources=$pendingSources
   mcp_directory_exists=$mcpDirectory; cuda_driver_dll_present=$cudaDriverDll
-  strata_processes=$strataProcesses; updater_status=$updaterStatus; user_runner_sync=$runnerSync } |
+  strata_processes=$strataProcesses; updater_status=$updaterStatus; user_runner_sync=$runnerSync
+  system_task_diagnostic=$systemTaskDiag } |
   ConvertTo-Json -Depth 5 -Compress
 `,
   // Task Scheduler may block for tens of seconds on some Windows machines.

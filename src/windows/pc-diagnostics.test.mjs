@@ -100,6 +100,31 @@ test("LocalService Scheduler fallback returns only fixed event ID, time and resu
   assert.equal(none.task_event_id, null);
 });
 
+test("verified SYSTEM task receipt exposes bounded diagnostics without user data", () => {
+  const task = { version: "0.18.32", at: "2026-11-21T19:00:00.0000000Z",
+    task_check: "observed", task_state: "Ready", task_binary_present: true,
+    task_entry_present: false, task_last_info: "unavailable", task_last_result: 2147942402,
+    task_last_run_utc: "2026-11-21T18:58:00.0000000Z", task_events: "found",
+    task_event_id: 203, task_event_utc: "2026-11-21T18:58:01.0000000Z",
+    task_event_result: 2147942402, user: "private-user-name", message: "C:\\private-path" };
+  const result = normalizePcInstallDiagnostics({ ...raw.pc_install_diagnostics, system_task_diagnostic: task });
+  assert.equal(result.system_task_diagnostic.version, "0.18.32");
+  assert.equal(result.system_task_diagnostic.task_entry_present, false);
+  assert.equal(result.system_task_diagnostic.task_event_id, 203);
+  assert.equal(result.system_task_diagnostic.task_last_result, 2147942402);
+  assert.doesNotMatch(JSON.stringify(result), /private-user-name|private-path/);
+  const malformed = normalizePcInstallDiagnostics({ ...raw.pc_install_diagnostics,
+    system_task_diagnostic: { ...task, task_event_id: 999, task_event_result: "SECRET",
+      task_binary_present: "C:\\secret", task_entry_present: "PASSWORD" } });
+  assert.equal(malformed.system_task_diagnostic.task_event_id, null);
+  assert.equal(malformed.system_task_diagnostic.task_event_result, null);
+  assert.equal(malformed.system_task_diagnostic.task_binary_present, null);
+  assert.equal(malformed.system_task_diagnostic.task_entry_present, null);
+  const untrusted = normalizePcInstallDiagnostics({ ...raw.pc_install_diagnostics,
+    system_task_diagnostic: { ...task, version: "C:\\tampered" } });
+  assert.equal(untrusted.system_task_diagnostic, null);
+});
+
 test("PC performance advisor is read-only, reports RAM/VRAM pressure and refuses fictitious cleanups", async () => {
   const ok = normalize();
   const expected = buildPcPerformanceRecommendations(ok);

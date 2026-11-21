@@ -145,6 +145,28 @@ test("LocalService event diagnostics are read-only, bounded and independently no
   assert.doesNotMatch(JSON.stringify(result), /PRIVATE_TASK_HISTORY/);
 });
 
+test("MCP reads only the fixed KTK SYSTEM task receipt and sanitizes all fields", async () => {
+  let source = "";
+  await runPowerShellQuery("pc_install_diagnostics", {}, { platform: "win32",
+    invoke: async (_exe, args) => {
+      source = Buffer.from(args[4], "base64").toString("utf16le");
+      return { stdout: JSON.stringify({ pending_reboot: false, services: [] }) };
+    } });
+  assert.match(source, /KTK\\Updater\\public\\user-task-diagnostic\.json/);
+  assert.match(source, /ReparsePoint/);
+  const tools = createWindowsToolRegistry({ runWindowsQuery: async name => name === "pc_user_task_status" ?
+    { user_task_status: "not_found", task_event_state: "unavailable" } :
+    { pending_reboot: false, services: [], system_task_diagnostic: {
+      version: "0.18.32", at: "2026-11-21T19:00:00.0000000Z", task_check: "observed",
+      task_state: "Ready", task_binary_present: true, task_entry_present: false,
+      task_events: "none", message: "PRIVATE_FILE C:\\private" } } });
+  const result = await tools.call("pc_install_diagnostics", {});
+  assert.equal(result.system_task_diagnostic.task_entry_present, false);
+  assert.equal(result.system_task_diagnostic.task_events, "none");
+  assert.equal(result.system_task_diagnostic.task_event_id, null);
+  assert.doesNotMatch(JSON.stringify(result), /PRIVATE_FILE|private/);
+});
+
 async function tempRoots(t) {
   const base = await mkdtemp(path.join(os.tmpdir(), "qwen-mcp-allowlist-"));
   t.after(() => rm(base, { recursive: true, force: true }));
