@@ -254,6 +254,7 @@ test("PowerShell privileged update uses SYSTEM gate and packaged maintenance, ne
   const installer = await readFile(new URL("../../scripts/Install-KTKUpdater.ps1", import.meta.url), "utf8");
   const maintenance = await readFile(new URL("../../scripts/Maintain-KTKMCP.ps1", import.meta.url), "utf8");
   const unified = await readFile(new URL("../../scripts/Apply-KTKUnifiedRelease.ps1", import.meta.url), "utf8");
+  const runnerSync = await readFile(new URL("../../scripts/Sync-KTKUserRunner.ps1", import.meta.url), "utf8");
   assert.match(script, /S-1-5-18/);
   assert.match(script, /ZipFile\]::OpenRead/);
   assert.match(script, /Apply-KTKUnifiedRelease\.ps1/);
@@ -264,6 +265,14 @@ test("PowerShell privileged update uses SYSTEM gate and packaged maintenance, ne
   assert.match(unified, /if \(\$doLocalAI\) \{/);
   assert.match(unified, /KTK_MCP_UPDATE_ONLY/);
   assert.match(unified, /KTKQwenUserUpdater/);
+  assert.match(unified, /Sync-KTKUserRunner\.ps1/);
+  assert.match(runnerSync, /user_runner_requires_system/);
+  assert.match(runnerSync, /owner\.json/);
+  assert.match(runnerSync, /Get-ScheduledTask -TaskName 'KTKQwenUserUpdater' -TaskPath/);
+  assert.match(runnerSync, /\.ktk-.*\.tmp/);
+  assert.match(runnerSync, /\[IO\.File\]::Replace\(\$item\.temp, \$item\.target, \$item\.backup\)/);
+  assert.match(runnerSync, /local-ai-job\.json/);
+  assert.doesNotMatch(runnerSync, /Invoke-Expression|Start-Process|Set-ScheduledTask|Register-ScheduledTask/);
   assert.match(unified, /ps_\{0\}_\{1\}_\{2\}/);
   // This payload executes under the older 0.18.12 updater: it must repair
   // PATH itself before invoking maintenance, not rely on the new Node updater.

@@ -125,6 +125,16 @@ if (Test-Path -LiteralPath $release) {
 # The live MCP transaction always gets its normal health gate and rollback.
 & (Join-Path $PackagePath 'Maintain-KTKMCP.ps1') -Action Update -PackagePath $PackagePath -Resume -UpdaterApproved
 
+# A separately owner-confirmed Local AI job may be waiting on an obsolete
+# user-owned KTK entrypoint. Update only its three fixed audited scripts from
+# this already verified release, then re-run the SAME approved job attempt.
+# Failure never rolls back the independently healthy MCP-only upgrade.
+try {
+    & (Join-Path $PackagePath 'Sync-KTKUserRunner.ps1') -PackagePath $PackagePath -Version $Version
+} catch {
+    Write-Output 'KTK_USER_RUNNER_SYNC_DEFERRED'
+}
+
 if ($doLocalAI) {
 # Verified user payload is retained for a logged-out opted-in user's next session.
 $job = @{schema=1;version=$Version;attempt=[guid]::NewGuid().ToString('N');manifest_sha256=(Get-FileHash -LiteralPath (Join-Path $release 'MANIFEST.json') -Algorithm SHA256).Hash.ToLowerInvariant()} | ConvertTo-Json -Compress
