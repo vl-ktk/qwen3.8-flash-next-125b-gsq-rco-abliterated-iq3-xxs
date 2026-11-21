@@ -303,11 +303,11 @@ jobs:
             Start-ScheduledTask -TaskName $bootstrap -ErrorAction Stop
             $scheduled = $false
             for ($i=0; $i -lt 30; $i++) {
-              if (Get-ScheduledTask -TaskName 'KTKQwenUpdaterUpgradeOnce' -ErrorAction SilentlyContinue) { $scheduled=$true; break }
+              if (Get-ScheduledTask -TaskName 'KTKQwenUpdaterUpgradeOnce038' -ErrorAction SilentlyContinue) { $scheduled=$true; break }
               Start-Sleep -Seconds 2
             }
             if (-not $scheduled) { throw 'System updater one-shot was not registered' }
-            Start-ScheduledTask -TaskName 'KTKQwenUpdaterUpgradeOnce' -ErrorAction Stop
+            Start-ScheduledTask -TaskName 'KTKQwenUpdaterUpgradeOnce038' -ErrorAction Stop
             $receipt = Join-Path $data 'public\updater-upgrade.json'
             $upgraded = $false
             for ($i=0; $i -lt 90; $i++) {
@@ -323,11 +323,11 @@ jobs:
             $env:TEST_UPDATER_EXPECTED_STATUS = 'updated'
             & 'candidate/extracted/bin/node.exe' $smoke
             if ($LASTEXITCODE -ne 0) { throw 'KTK upgraded updater HMAC health failed' }
-            if (Get-ScheduledTask -TaskName 'KTKQwenUpdaterUpgradeOnce' -ErrorAction SilentlyContinue) { throw 'KTK one-shot task was not removed' }
+            if (Get-ScheduledTask -TaskName 'KTKQwenUpdaterUpgradeOnce038' -ErrorAction SilentlyContinue) { throw 'KTK one-shot task was not removed' }
             if (Get-ScheduledTask -TaskName 'KTKQwenUserUpdater' -ErrorAction SilentlyContinue) { throw 'One-shot created unwanted user model task' }
             Unregister-ScheduledTask -TaskName $bootstrap -Confirm:$false -ErrorAction Stop
           } finally {
-            foreach ($temporaryTask in @('KTKQwenUpdaterUpgradeBootstrapTest','KTKQwenUpdaterUpgradeOnce')) {
+            foreach ($temporaryTask in @('KTKQwenUpdaterUpgradeBootstrapTest','KTKQwenUpdaterUpgradeOnce038')) {
               Unregister-ScheduledTask -TaskName $temporaryTask -Confirm:$false -ErrorAction SilentlyContinue
             }
             if (Get-Service KTKQwenUpdater -ErrorAction SilentlyContinue) {
