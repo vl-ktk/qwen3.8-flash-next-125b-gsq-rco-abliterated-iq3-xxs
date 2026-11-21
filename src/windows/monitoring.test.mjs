@@ -71,7 +71,58 @@ test("NVIDIA executable is selected from restricted Windows paths and invoked wi
   assert.equal(call.options.timeout, 8000);
   assert.equal(call.options.maxBuffer, 16384);
   assert.deepEqual(Object.keys(call.options.env).sort(), ["SystemRoot", "WINDIR", "PATH"].sort());
-  assert.equal(call.options.env.PATH, "C:\\Windows\\System32;C:\\Windows");
+  assert.equal(call.options.env.PATH, "C:\\Windows\\System32;C:\\Program Files\\NVIDIA Corporation\\NVSMI;C:\\Windows");
+});
+
+test("NVIDIA probes both protected driver locations when System32 NVML cannot load", async () => {
+  const calls = [];
+  const result = await queryNvidiaGpus({
+    platform: "win32", systemRoot: "C:\\Windows", programFiles: "C:\\Program Files",
+    exists: async () => ({ isFile: () => true }),
+    invoke: async (file, _args, options) => {
+      calls.push({ file, options });
+      if (file.includes("System32")) throw Object.assign(Error("PRIVATE"), {
+        code: 1, stderr: "Unable to load NVML: PRIVATE driver path",
+      });
+      return { stdout: "0, NVIDIA GeForce RTX 3090 Ti, 610.88, 8, 24576, 0, 41" };
+    },
+  });
+  assert.equal(result.status, "ok");
+  assert.equal(result.gpus[0].vram_total_bytes, 24576 * MIB);
+  assert.deepEqual(calls.map(c => c.file), [
+    "C:\\Windows\\System32\\nvidia-smi.exe",
+    "C:\\Program Files\\NVIDIA Corporation\\NVSMI\\nvidia-smi.exe",
+  ]);
+  assert.ok(calls.every(c => c.options.shell === false && c.options.env.PATH.includes("\\NVSMI;")));
+  assert.doesNotMatch(JSON.stringify(result), /PRIVATE/);
+});
+
+test("NVIDIA failure probe reports only fixed categories, never raw stderr or paths", async () => {
+  const stderr = "Failed to initialize NVML: Driver/library version mismatch C:\\PRIVATE\\driver.dll";
+  const result = await queryNvidiaGpus({
+    platform: "win32", exists: async () => ({ isFile: () => true }),
+    invoke: async () => { throw Object.assign(Error("PRIVATE"), { code: 1, stderr }); },
+  });
+  assert.equal(result.status, "unavailable");
+  assert.equal(result.reason, "nvidia_nvml_driver_mismatch");
+  assert.deepEqual(result.attempts, [
+    { location: "system32", full_reason: "nvidia_nvml_driver_mismatch", basic_reason: "not_attempted" },
+    { location: "nvsmi", full_reason: "nvidia_nvml_driver_mismatch", basic_reason: "not_attempted" },
+  ]);
+  assert.doesNotMatch(JSON.stringify(result), /PRIVATE|driver\.dll/);
+});
+
+test("NVIDIA probe refuses writable environment-controlled executable paths", async () => {
+  const probes = [];
+  const result = await queryNvidiaGpus({
+    platform: "win32", systemRoot: "C:\\Users\\attacker", programFiles: "D:\\Downloads",
+    exists: async p => { probes.push(p); return { isFile: () => false }; },
+  });
+  assert.equal(result.reason, "nvidia_smi_not_found");
+  assert.deepEqual(probes, [
+    "C:\\Windows\\System32\\nvidia-smi.exe",
+    "C:\\Program Files\\NVIDIA Corporation\\NVSMI\\nvidia-smi.exe",
+  ]);
 });
 
 test("unsupported NVIDIA optional counter falls back to fixed identity-only query", async () => {
