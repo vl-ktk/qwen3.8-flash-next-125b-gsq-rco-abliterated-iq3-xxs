@@ -11,7 +11,7 @@ if ($modeCount -ne 1) { throw 'updater_oneshot_mode_invalid' }
 if ($Version -cnotmatch '^0\.18\.[1-9][0-9]{0,3}$') { throw 'updater_oneshot_version_invalid' }
 $public = Join-Path $env:ProgramData 'KTK\Updater\public'
 $release = Join-Path $public ('release-' + $Version)
-$taskName = $(if ($Version -ceq '0.18.38') { 'KTKQwenUpdaterUpgradeOnce038' } elseif ($Version -ceq '0.18.36') { 'KTKQwenUpdaterUpgradeOnce036' } elseif ($Version -ceq '0.18.35') { 'KTKQwenUpdaterUpgradeOnce035' } else { 'KTKQwenUpdaterUpgradeOnce' })
+$taskName = $(if ($Version -ceq '0.18.39') { 'KTKQwenUpdaterIntegrityOnce039' } elseif ($Version -ceq '0.18.38') { 'KTKQwenUpdaterUpgradeOnce038' } elseif ($Version -ceq '0.18.36') { 'KTKQwenUpdaterUpgradeOnce036' } elseif ($Version -ceq '0.18.35') { 'KTKQwenUpdaterUpgradeOnce035' } else { 'KTKQwenUpdaterUpgradeOnce' })
 $script = Join-Path $release 'Upgrade-KTKUpdaterOnce.ps1'
 $installer = Join-Path $release 'Install-KTKUpdater.ps1'
 $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -45,14 +45,36 @@ if ($Schedule) {
 
 $outcome = 'failed'
 $failure = 'updater_oneshot_unknown'
+$integrityChecks = $null
 try {
     Assert-KTKOneShotPackage
     if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -cne 'S-1-5-18') { throw 'updater_oneshot_requires_system' }
     & (Join-Path $release 'Verify-KTKPackage.ps1') | Out-Null
     $task = Get-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction Stop
-    if (@($task.Actions).Count -ne 1 -or [string]$task.Actions[0].Execute -ine $powershell -or
-        [string]$task.Actions[0].Arguments -cne $taskArguments -or
-        [string]$task.Principal.UserId -notin @('SYSTEM','S-1-5-18')) { throw 'updater_oneshot_task_untrusted' }
+    $singleAction = @($task.Actions).Count -eq 1
+    $exactExecutable = $singleAction -and [string]$task.Actions[0].Execute -ieq $powershell
+    $exactArguments = $singleAction -and [string]$task.Actions[0].Arguments -ceq $taskArguments
+    $principalText = [string]$task.Principal.UserId
+    $principalLiteral = $principalText -in @('SYSTEM','S-1-5-18')
+    $principalSystemSid = $principalText -eq 'S-1-5-18'
+    if (-not $principalSystemSid) {
+        try {
+            $account = New-Object System.Security.Principal.NTAccount($principalText)
+            $principalSystemSid = $account.Translate([Security.Principal.SecurityIdentifier]).Value -ceq 'S-1-5-18'
+        } catch { $principalSystemSid = $false }
+    }
+    # Public telemetry consists ONLY of fixed boolean comparisons. Never
+    # persist the executable, arguments, principal name, SID, path or errors.
+    $integrityChecks = @{ action_single=[bool]$singleAction; executable_exact=[bool]$exactExecutable
+        arguments_exact=[bool]$exactArguments; principal_literal=[bool]$principalLiteral
+        principal_resolves_system=[bool]$principalSystemSid }
+    if ($Version -ceq '0.18.39') {
+        # Diagnostic-only: prove the exact Windows representation and STOP.
+        # No Install-KTKUpdater -Live or user/model job on this release.
+        $outcome = 'diagnosed'
+        $failure = $null
+    } else {
+    if (-not ($singleAction -and $exactExecutable -and $exactArguments -and $principalLiteral)) { throw 'updater_oneshot_task_untrusted' }
     $statusPath = Join-Path $env:ProgramData 'KTK\Updater\status.json'
     $deadline = [DateTime]::UtcNow.AddMinutes(3)
     $ready = $false
@@ -75,6 +97,7 @@ try {
     if ((Get-Service -Name 'KTKQwenUpdater' -ErrorAction Stop).Status -ne 'Running') { throw 'updater_oneshot_service_not_running' }
     $outcome = 'upgraded'
     $failure = $null
+    }
 } catch {
     $candidate = [string]$_.Exception.Message
     if ($candidate -cmatch '^updater_oneshot_[a-z_]{3,55}$') { $failure = $candidate }
@@ -86,6 +109,7 @@ try {
         $receipt = Join-Path $public 'updater-upgrade.json'
         $next = $receipt + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
         $record = @{schema=1;version=$Version;at=[DateTime]::UtcNow.ToString('o');status=$outcome;code=$failure}
+        if ($Version -ceq '0.18.39' -and $integrityChecks) { $record.integrity_checks = $integrityChecks }
         [IO.File]::WriteAllText($next, ($record | ConvertTo-Json -Compress))
         if (Test-Path -LiteralPath $receipt) {
             if (-not (Test-Path -LiteralPath $receipt -PathType Leaf) -or
@@ -104,5 +128,6 @@ try {
         }
     } catch { Write-Output 'KTK_UPDATER_UPGRADE_TASK_CLEANUP_UNAVAILABLE' }
 }
+if ($Version -ceq '0.18.39' -and $outcome -eq 'diagnosed') { Write-Output 'KTK_UPDATER_INTEGRITY_DIAG_COMPLETE'; return }
 if ($outcome -ne 'upgraded') { throw 'updater_oneshot_failed' }
 Write-Output 'KTK_UPDATER_UPGRADE_ONESHOT_COMPLETE'

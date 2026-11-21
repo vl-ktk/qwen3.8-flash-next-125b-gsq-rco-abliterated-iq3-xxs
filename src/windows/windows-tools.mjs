@@ -325,7 +325,7 @@ try {
     $receipt = Get-Content -LiteralPath $upgradeFile -Raw -ErrorAction Stop | ConvertFrom-Json
     if ($receipt.schema -eq 1) {
       $updaterUpgrade = [pscustomobject]@{ version=$receipt.version; at=$receipt.at
-        status=$receipt.status; code=$receipt.code }
+        status=$receipt.status; code=$receipt.code; integrity_checks=$receipt.integrity_checks }
     }
   }
 } catch {}
@@ -409,11 +409,11 @@ try {
   pc_oneshot_task_status: PREFIX + `
 $out = [ordered]@{ state='unknown'; last_result=$null }
 try {
-  $task = Get-ScheduledTask -TaskName 'KTKQwenUpdaterUpgradeOnce038' -TaskPath '\\' -ErrorAction Stop
+  $task = Get-ScheduledTask -TaskName 'KTKQwenUpdaterIntegrityOnce039' -TaskPath '\\' -ErrorAction Stop
   $state = [string]$task.State
   $out.state = $(if ($state -in @('Ready','Running','Queued','Disabled')) { $state } else { 'unavailable' })
   try {
-    $info = Get-ScheduledTaskInfo -TaskName 'KTKQwenUpdaterUpgradeOnce038' -TaskPath '\\' -ErrorAction Stop
+    $info = Get-ScheduledTaskInfo -TaskName 'KTKQwenUpdaterIntegrityOnce039' -TaskPath '\\' -ErrorAction Stop
     $out.last_result = [long]$info.LastTaskResult
   } catch {}
 } catch {
