@@ -51,8 +51,30 @@ test("untrusted Windows user task blocks remote model preparation", async () => 
   const trusted = await inspectKtkUserTask({ invokeCommand: async () => ({ stdout: JSON.stringify(ready()) }) });
   assert.equal(trusted.user_task_trusted, true);
   assert.equal(trusted.installation_status, "not_started");
+  assert.equal(trusted.task_last_result, null);
   const unsafe = await inspectKtkUserTask({ invokeCommand: async () => ({ stdout: JSON.stringify({ user_task_trusted: true, installation_status: "anything" }) }) });
   assert.equal(unsafe.user_task_trusted, false);
+});
+
+test("trusted task read-only diagnostics report bounded Task Scheduler result without exposing user data", async () => {
+  let observed;
+  const result = await inspectKtkUserTask({ invokeCommand: async (exe, args, options) => {
+    observed = { exe, args, options };
+    return { stdout: JSON.stringify({ ...ready(), job_status: "Ready", task_last_result: 2147942402,
+      task_last_run_utc: "2026-11-21T15:23:00.0000000Z" }) };
+  } });
+  assert.equal(result.task_state, "Ready");
+  assert.equal(result.task_last_result, 2147942402);
+  assert.equal(result.task_last_run_utc, "2026-11-21T15:23:00.0000000Z");
+  assert.equal(observed.options.shell, false);
+  assert.match(observed.args[3], /Get-ScheduledTaskInfo -TaskName 'KTKQwenUserUpdater'/);
+  assert.doesNotMatch(JSON.stringify(result), /user_name|windows_password|command_line|stderr/i);
+  const malformed = await inspectKtkUserTask({ invokeCommand: async () => ({ stdout: JSON.stringify({ ...ready(),
+    job_status: "C:\\evil", task_last_result: "win32_error_secret", task_last_run_utc: "bad" }) }) });
+  assert.equal(malformed.user_task_trusted, true);
+  assert.equal(malformed.task_state, "unknown");
+  assert.equal(malformed.task_last_result, null);
+  assert.equal(malformed.task_last_run_utc, null);
 });
 
 test("SYSTEM queues only a validated fixed user task job in pre-existing protected folder", async t => {
