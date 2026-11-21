@@ -139,6 +139,22 @@ export function normalizePcInstallDiagnostics(raw) {
     task_last_result: integer(report.task_last_result, 0xFFFFFFFF),
     task_last_run_utc: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(report.task_last_run_utc ?? "") ? report.task_last_run_utc : null,
   } : null;
+  const systemReport = record(raw.system_task_diagnostic) ? raw.system_task_diagnostic : null;
+  const reportTime = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value) ? value : null;
+  const systemEventState = ["found", "none", "unavailable"].includes(systemReport?.task_events) ? systemReport.task_events : "unknown";
+  const systemDiag = systemReport && /^0\.18\.[1-9][0-9]{0,3}$/.test(systemReport.version ?? "") && reportTime(systemReport.at) ? {
+    version: systemReport.version, at: reportTime(systemReport.at),
+    task_check: ["observed", "unavailable"].includes(systemReport.task_check) ? systemReport.task_check : "unknown",
+    task_state: ["Ready", "Running", "Queued", "Disabled", "unknown"].includes(systemReport.task_state) ? systemReport.task_state : "unknown",
+    task_binary_present: bool(systemReport.task_binary_present), task_entry_present: bool(systemReport.task_entry_present),
+    task_last_info: systemReport.task_last_info === "unavailable" ? "unavailable" : "unknown",
+    task_last_result: integer(systemReport.task_last_result, 0xFFFFFFFF),
+    task_last_run_utc: reportTime(systemReport.task_last_run_utc),
+    task_events: systemEventState,
+    task_event_id: systemEventState === "found" && [100, 101, 102, 103, 200, 201, 203].includes(systemReport.task_event_id) ? systemReport.task_event_id : null,
+    task_event_utc: systemEventState === "found" ? reportTime(systemReport.task_event_utc) : null,
+    task_event_result: systemEventState === "found" ? integer(systemReport.task_event_result, 0xFFFFFFFF) : null,
+  } : null;
   // Scheduler Operational log is only a bounded fallback when the SYSTEM
   // updater's older in-memory task inspector has not been restarted.
   const taskEventState = ["found", "none", "unavailable"].includes(raw.task_event_state) ? raw.task_event_state : "unknown";
@@ -156,6 +172,7 @@ export function normalizePcInstallDiagnostics(raw) {
     mcp_directory_exists: bool(raw.mcp_directory_exists),
     updater_status: updater,
     user_runner_sync: sync,
+    system_task_diagnostic: systemDiag,
     strata_processes: running, strata_user_scope: "unknown_in_service_context",
     cuda_driver_dll_present: bool(raw.cuda_driver_dll_present), cuda_execution: "not_tested",
     install_logs: "not_read_to_avoid_secrets", pinned_download_network: "not_tested",

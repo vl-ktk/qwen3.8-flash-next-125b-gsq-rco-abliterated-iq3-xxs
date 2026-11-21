@@ -162,9 +162,71 @@ try {
     [IO.File]::WriteAllText($temporary, ($report | ConvertTo-Json -Compress))
     if (Test-Path -LiteralPath $reportPath -PathType Leaf) {
         if (([IO.File]::GetAttributes($reportPath) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'user_runner_report_untrusted' }
-        [IO.File]::Replace($temporary, $reportPath, $null)
+        $reportBackup = $reportPath + '.' + [guid]::NewGuid().ToString('N') + '.bak'
+        [IO.File]::Replace($temporary, $reportPath, $reportBackup)
+        if (Test-Path -LiteralPath $reportBackup -PathType Leaf) { Remove-Item -LiteralPath $reportBackup -Force -ErrorAction Stop }
     } else { [IO.File]::Move($temporary, $reportPath) }
 } catch { Write-Output 'KTK_USER_RUNNER_REPORT_UNAVAILABLE' }
+
+# The SYSTEM update child can inspect the trusted original-user task even if
+# the resident updater service has not restarted. Record only bounded fixed
+# fields in the existing KTK public read-only-for-Users directory. This is
+# diagnostic only: no additional task start, credentials, file or log contents.
+try {
+    $taskDiagRoot = Join-Path $env:ProgramData 'KTK\Updater\public'
+    if (-not (Test-Path -LiteralPath $taskDiagRoot -PathType Container) -or
+        ([IO.File]::GetAttributes($taskDiagRoot) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'ktk_task_diag_root_unavailable' }
+    $taskDiag = [ordered]@{schema=1;version=$Version;at=[DateTime]::UtcNow.ToString('o');task_check='unavailable';task_events='none'}
+    try {
+        $task = Get-ScheduledTask -TaskName 'KTKQwenUserUpdater' -TaskPath '\' -ErrorAction Stop
+        $taskDiag.task_state = [string]$task.State
+        $taskDiag.task_check = 'observed'
+        $actions = @($task.Actions)
+        $node = [string]$actions[0].Execute
+        if ($actions.Count -ne 1 -or $task.Principal.LogonType -ne 'Interactive' -or
+            $task.Principal.RunLevel -ne 'Limited' -or
+            $node -cnotmatch '(?i)^[CD]:\\.+\\AppData\\Local\\KTK\\UserUpdater\\bin\\node\.exe$') { throw 'ktk_task_action_untrusted' }
+        $taskRoot = Split-Path (Split-Path $node -Parent) -Parent
+        $entry = Join-Path $taskRoot 'Run-KTKUserUpdate.mjs'
+        if ([string]$actions[0].Arguments -cne ('"' + $entry + '"')) { throw 'ktk_task_action_untrusted' }
+        $taskDiag.task_binary_present = Test-Path -LiteralPath $node -PathType Leaf
+        $taskDiag.task_entry_present = Test-Path -LiteralPath $entry -PathType Leaf
+        try {
+            $taskInfo = Get-ScheduledTaskInfo -TaskName 'KTKQwenUserUpdater' -TaskPath '\' -ErrorAction Stop
+            $taskDiag.task_last_result = [long]$taskInfo.LastTaskResult
+            $taskDiag.task_last_run_utc = $taskInfo.LastRunTime.ToUniversalTime().ToString('o')
+        } catch { $taskDiag.task_last_info = 'unavailable' }
+    } catch { $taskDiag.task_check = 'unavailable' }
+    try {
+        $eventFilter = @{LogName='Microsoft-Windows-TaskScheduler/Operational';Id=@(100,101,102,103,200,201,203);StartTime=(Get-Date).AddHours(-6)}
+        foreach ($taskEvent in @(Get-WinEvent -FilterHashtable $eventFilter -MaxEvents 100 -ErrorAction Stop)) {
+            $eventData = @{}
+            foreach ($field in @(([xml]$taskEvent.ToXml()).Event.EventData.Data)) {
+                if ($field.Name -in @('TaskName','ResultCode','ErrorCode')) { $eventData[[string]$field.Name] = [string]$field.'#text' }
+            }
+            if ($eventData.TaskName -cne '\KTKQwenUserUpdater') { continue }
+            $taskDiag.task_events = 'found'
+            $taskDiag.task_event_id = [int]$taskEvent.Id
+            $taskDiag.task_event_utc = $taskEvent.TimeCreated.ToUniversalTime().ToString('o')
+            $rawResult = [string]$(if ($eventData.ContainsKey('ResultCode')) { $eventData.ResultCode } else { $eventData.ErrorCode })
+            if ($rawResult -cmatch '^0x[0-9A-Fa-f]{1,8}$') { $taskDiag.task_event_result = [Convert]::ToInt64($rawResult.Substring(2),16) }
+            elseif ($rawResult -cmatch '^\d{1,10}$' -and [long]$rawResult -le 4294967295) { $taskDiag.task_event_result = [long]$rawResult }
+            break
+        }
+    } catch { $taskDiag.task_events = 'unavailable' }
+    $taskDiagFile = Join-Path $taskDiagRoot 'user-task-diagnostic.json'
+    $taskDiagTemp = $taskDiagFile + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+    $taskDiagJson = $taskDiag | ConvertTo-Json -Compress
+    if ($taskDiagJson.Length -gt 2048) { throw 'ktk_task_diag_too_large' }
+    [IO.File]::WriteAllText($taskDiagTemp, $taskDiagJson)
+    if (Test-Path -LiteralPath $taskDiagFile) {
+        if (-not (Test-Path -LiteralPath $taskDiagFile -PathType Leaf) -or
+            ([IO.File]::GetAttributes($taskDiagFile) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'ktk_task_diag_untrusted' }
+        $taskDiagBackup = $taskDiagFile + '.' + [guid]::NewGuid().ToString('N') + '.bak'
+        [IO.File]::Replace($taskDiagTemp, $taskDiagFile, $taskDiagBackup)
+        if (Test-Path -LiteralPath $taskDiagBackup -PathType Leaf) { Remove-Item -LiteralPath $taskDiagBackup -Force -ErrorAction Stop }
+    } else { [IO.File]::Move($taskDiagTemp, $taskDiagFile) }
+} catch { Write-Output 'KTK_USER_TASK_DIAGNOSTIC_UNAVAILABLE' }
 
 if ($doLocalAI) {
 # Verified user payload is retained for a logged-out opted-in user's next session.
