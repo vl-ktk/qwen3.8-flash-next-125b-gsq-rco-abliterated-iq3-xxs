@@ -152,6 +152,23 @@ test("SYSTEM receipt reports only the fixed LocalAI result and bounded progress"
   assert.deepEqual(missing.system_task_diagnostic.local_ai, { state: "missing" });
 });
 
+test("one-shot SYSTEM updater rotation receipt exposes only bounded result", () => {
+  const report = normalizePcInstallDiagnostics({ ...raw.pc_install_diagnostics,
+    user_runner_sync: { code: "updater_upgrade_only", version: "0.18.34", at: "2026-11-21T20:00:00.000Z" },
+    updater_upgrade: { version: "0.18.34", status: "failed", at: "2026-11-21T20:02:00.000Z",
+      code: "updater_oneshot_update_not_finished", log: "OWNER_SECRET", path: "C:\\PRIVATE" } });
+  assert.equal(report.user_runner_sync.code, "updater_upgrade_only");
+  assert.deepEqual(report.updater_upgrade, { version: "0.18.34", status: "failed",
+    at: "2026-11-21T20:02:00.000Z", code: "updater_oneshot_update_not_finished" });
+  assert.doesNotMatch(JSON.stringify(report), /OWNER_SECRET|PRIVATE/);
+  const tampered = normalizePcInstallDiagnostics({ ...raw.pc_install_diagnostics,
+    updater_upgrade: { version: "0.18.34", status: "upgraded", at: "2026-11-21T20:02:00.000Z",
+      code: "C:\\PASSWORD" } });
+  assert.equal(tampered.updater_upgrade.code, null);
+  assert.equal(normalizePcInstallDiagnostics({ ...raw.pc_install_diagnostics,
+    updater_upgrade: { version: "bad", status: "upgraded", at: "fake" } }).updater_upgrade, null);
+});
+
 test("PC performance advisor is read-only, reports RAM/VRAM pressure and refuses fictitious cleanups", async () => {
   const ok = normalize();
   const expected = buildPcPerformanceRecommendations(ok);

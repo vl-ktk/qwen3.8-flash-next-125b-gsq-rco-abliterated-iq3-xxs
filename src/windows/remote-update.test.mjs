@@ -254,6 +254,7 @@ test("PowerShell privileged update uses SYSTEM gate and packaged maintenance, ne
   const installer = await readFile(new URL("../../scripts/Install-KTKUpdater.ps1", import.meta.url), "utf8");
   const maintenance = await readFile(new URL("../../scripts/Maintain-KTKMCP.ps1", import.meta.url), "utf8");
   const unified = await readFile(new URL("../../scripts/Apply-KTKUnifiedRelease.ps1", import.meta.url), "utf8");
+  const once = await readFile(new URL("../../scripts/Upgrade-KTKUpdaterOnce.ps1", import.meta.url), "utf8");
   const runnerSync = await readFile(new URL("../../scripts/Sync-KTKUserRunner.ps1", import.meta.url), "utf8");
   assert.match(script, /S-1-5-18/);
   assert.match(script, /ZipFile\]::OpenRead/);
@@ -266,6 +267,15 @@ test("PowerShell privileged update uses SYSTEM gate and packaged maintenance, ne
   assert.match(unified, /KTK_MCP_UPDATE_ONLY/);
   assert.match(unified, /KTKQwenUserUpdater/);
   assert.match(unified, /Sync-KTKUserRunner\.ps1/);
+  assert.match(unified, /\$updaterUpgradeOnly = \$Version -ceq '0\.18\.34'/);
+  assert.match(unified, /if \(-not \$updaterUpgradeOnly\) \{ try \{/);
+  assert.match(unified, /Upgrade-KTKUpdaterOnce\.ps1'\) -Version \$Version -Schedule/);
+  assert.match(once, /updater_oneshot_requires_system/);
+  assert.match(once, /Register-ScheduledTask/);
+  assert.match(once, /Unregister-ScheduledTask/);
+  assert.match(once, /\$status\.status -ceq 'updated'/);
+  assert.match(once, /& \$installer -Live/);
+  assert.doesNotMatch(once, /KTKQwenUserUpdater|Run-KTKLocalAIJob|Invoke-Expression|Restart-Computer/);
   assert.match(runnerSync, /user_runner_requires_system/);
   assert.match(runnerSync, /owner\.json/);
   assert.match(runnerSync, /Get-ScheduledTask -TaskName 'KTKQwenUserUpdater' -TaskPath/);

@@ -1,0 +1,99 @@
+# One-time KTK-only privileged updater code rotation. The updater cannot
+# safely stop itself from its own update child; Task Scheduler starts this
+# fixed, verified action independently after the normal update has finished.
+# No user task, model files, OS reboot, secrets or arbitrary commands.
+param([Parameter(Mandatory=$true)][string]$Version,
+      [switch]$Schedule, [switch]$Run, [switch]$CheckOnly)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$modeCount = ([int][bool]$Schedule) + ([int][bool]$Run) + ([int][bool]$CheckOnly)
+if ($modeCount -ne 1) { throw 'updater_oneshot_mode_invalid' }
+if ($Version -cnotmatch '^0\.18\.[1-9][0-9]{0,3}$') { throw 'updater_oneshot_version_invalid' }
+$public = Join-Path $env:ProgramData 'KTK\Updater\public'
+$release = Join-Path $public ('release-' + $Version)
+$taskName = 'KTKQwenUpdaterUpgradeOnce'
+$script = Join-Path $release 'Upgrade-KTKUpdaterOnce.ps1'
+$installer = Join-Path $release 'Install-KTKUpdater.ps1'
+$powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+foreach ($file in @($script,$installer,(Join-Path $release 'Verify-KTKPackage.ps1'),$powershell)) {
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or
+        ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'updater_oneshot_release_missing' }
+}
+if (-not (Test-Path -LiteralPath $public -PathType Container) -or
+    ([IO.File]::GetAttributes($public) -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
+    ([IO.File]::GetAttributes($release) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'updater_oneshot_release_untrusted' }
+if ($CheckOnly) { Write-Output 'KTK updater one-shot package path present; no action'; return }
+if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -cne 'S-1-5-18') { throw 'updater_oneshot_requires_system' }
+& (Join-Path $release 'Verify-KTKPackage.ps1') | Out-Null
+$taskArguments = ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $script + '" -Version ' + $Version + ' -Run')
+if ($Schedule) {
+    if (Get-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction SilentlyContinue) { throw 'updater_oneshot_task_exists' }
+    $action = New-ScheduledTaskAction -Execute $powershell -Argument $taskArguments
+    $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddSeconds(45)
+    $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 7) -MultipleInstances IgnoreNew -StartWhenAvailable
+    Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'One-time verified KTK updater service rotation only' -ErrorAction Stop | Out-Null
+    Write-Output 'KTK_UPDATER_UPGRADE_ONESHOT_QUEUED'
+    return
+}
+
+$outcome = 'failed'
+$failure = 'updater_oneshot_unknown'
+try {
+    $task = Get-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction Stop
+    if (@($task.Actions).Count -ne 1 -or [string]$task.Actions[0].Execute -ine $powershell -or
+        [string]$task.Actions[0].Arguments -cne $taskArguments -or
+        [string]$task.Principal.UserId -notin @('SYSTEM','S-1-5-18')) { throw 'updater_oneshot_task_untrusted' }
+    $statusPath = Join-Path $env:ProgramData 'KTK\Updater\status.json'
+    $deadline = [DateTime]::UtcNow.AddMinutes(3)
+    $ready = $false
+    while ([DateTime]::UtcNow -lt $deadline) {
+        try {
+            $item = Get-Item -LiteralPath $statusPath -ErrorAction Stop
+            if ($item.Length -le 4096 -and $item.Length -gt 0 -and
+                ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) {
+                $status = Get-Content -LiteralPath $statusPath -Raw -ErrorAction Stop | ConvertFrom-Json
+                if ($status.status -ceq 'updated' -and $status.version -ceq $Version) { $ready = $true; break }
+            }
+        } catch { }
+        Start-Sleep -Seconds 2
+    }
+    if (-not $ready) { throw 'updater_oneshot_update_not_finished' }
+    # Existing transactional installer stages the replacement, stops only
+    # KTKQwenUpdater, verifies loopback health, and restores Updater.previous
+    # if the new KTK service cannot start. This task is NOT its descendant.
+    & $installer -Live | Out-Null
+    if ((Get-Service -Name 'KTKQwenUpdater' -ErrorAction Stop).Status -ne 'Running') { throw 'updater_oneshot_service_not_running' }
+    $outcome = 'upgraded'
+    $failure = $null
+} catch {
+    $candidate = [string]$_.Exception.Message
+    if ($candidate -cmatch '^updater_oneshot_[a-z_]{3,55}$') { $failure = $candidate }
+    else { $failure = 'updater_oneshot_install_failed' }
+} finally {
+    # Only bounded public telemetry; no exception messages, paths, accounts,
+    # logs or environment. The public directory is SYSTEM-owned, Users RX.
+    try {
+        $receipt = Join-Path $public 'updater-upgrade.json'
+        $next = $receipt + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+        $record = @{schema=1;version=$Version;at=[DateTime]::UtcNow.ToString('o');status=$outcome;code=$failure}
+        [IO.File]::WriteAllText($next, ($record | ConvertTo-Json -Compress))
+        if (Test-Path -LiteralPath $receipt) {
+            if (-not (Test-Path -LiteralPath $receipt -PathType Leaf) -or
+                ([IO.File]::GetAttributes($receipt) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'updater_oneshot_receipt_untrusted' }
+            $backup = $receipt + '.' + [guid]::NewGuid().ToString('N') + '.bak'
+            [IO.File]::Replace($next,$receipt,$backup)
+            if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Force -ErrorAction Stop }
+        } else { [IO.File]::Move($next,$receipt) }
+    } catch { Write-Output 'KTK_UPDATER_UPGRADE_RECEIPT_UNAVAILABLE' }
+    try {
+        $task = Get-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction SilentlyContinue
+        if ($task -and @($task.Actions).Count -eq 1 -and
+            [string]$task.Actions[0].Execute -ieq $powershell -and
+            [string]$task.Actions[0].Arguments -ceq $taskArguments) {
+            Unregister-ScheduledTask -TaskName $taskName -TaskPath '\' -Confirm:$false -ErrorAction Stop
+        }
+    } catch { Write-Output 'KTK_UPDATER_UPGRADE_TASK_CLEANUP_UNAVAILABLE' }
+}
+if ($outcome -ne 'upgraded') { throw 'updater_oneshot_failed' }
+Write-Output 'KTK_UPDATER_UPGRADE_ONESHOT_COMPLETE'
