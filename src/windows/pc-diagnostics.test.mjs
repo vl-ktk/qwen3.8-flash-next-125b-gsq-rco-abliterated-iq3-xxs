@@ -62,6 +62,20 @@ test("Windows 11 PC audit reports recorded hardware, pagefile and execution cont
   assert.deepEqual(install.updater_status, { status: "updated", version: "0.18.16", code: null });
   assert.equal(install.strata_user_scope, "unknown_in_service_context");
   assert.equal(install.pinned_download_network, "not_tested");
+  assert.equal(install.user_runner_sync, null);
+});
+
+test("user runner diagnostic reveals only a bounded scheduler result, not owner/path/log content", () => {
+  const rawReport = { schema: 1, code: "approved_job_requeued", version: "0.18.27",
+    at: "2026-11-21T16:12:00.000Z", task_state: "Ready", task_last_result: 2147943785,
+    task_last_run_utc: "2026-11-21T16:12:01.000Z", owner: "UNIQUE_OWNER_SECRET", path: "C:\\private-path" };
+  const report = normalizePcInstallDiagnostics({ ...raw.pc_install_diagnostics, user_runner_sync: rawReport });
+  assert.deepEqual(report.user_runner_sync, { code: "approved_job_requeued", version: "0.18.27",
+    at: "2026-11-21T16:12:00.000Z", task_state: "Ready", task_last_result: 2147943785,
+    task_last_run_utc: "2026-11-21T16:12:01.000Z" });
+  assert.doesNotMatch(JSON.stringify(report), /UNIQUE_OWNER_SECRET|C:\\\\private-path/);
+  assert.equal(normalizePcInstallDiagnostics({ ...raw.pc_install_diagnostics,
+    user_runner_sync: { code: "SECRET\\nC:\\", task_state: "Running" } }).user_runner_sync, null);
 });
 
 test("PC performance advisor is read-only, reports RAM/VRAM pressure and refuses fictitious cleanups", async () => {
