@@ -14,6 +14,10 @@ $updaterUpgradeOnly = $Version -in @('0.18.34','0.18.35','0.18.36','0.18.38','0.
 # Diagnostic-only release: update MCP's fixed read-only queries while leaving
 # the resident updater, Task Scheduler and approved user/model job untouched.
 $diagnosticOnly = $Version -ceq '0.18.37'
+# 0.18.41 only synchronizes the existing trusted interactive task runner to
+# the audited no-inference payload and retries its SAME approved repair job.
+# Do not infer new model-download consent from a legacy opt-in marker.
+$userRunnerOnly = $Version -ceq '0.18.41'
 # The already-installed 0.18.12 updater launches PowerShell with an explicit
 # limited environment and no PATH. Repair native command lookup INSIDE the
 # verified payload so a remote 0.18.12 -> 0.18.16 update can find sc.exe,
@@ -56,7 +60,7 @@ if (Test-Path -LiteralPath $optInFile) {
         Write-Output 'KTK_LOCAL_AI_OPT_IN_IGNORED_MCP_ONLY'
     }
 }
-if ($updaterUpgradeOnly -or $diagnosticOnly) { $doLocalAI = $false }
+if ($updaterUpgradeOnly -or $diagnosticOnly -or $userRunnerOnly) { $doLocalAI = $false }
 if ($doLocalAI) {
 # An untrusted/missing original-user task cannot perform model work, but does
 # not prevent the independently authorized MCP-only update.

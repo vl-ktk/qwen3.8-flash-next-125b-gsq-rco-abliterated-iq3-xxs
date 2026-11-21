@@ -22,7 +22,7 @@ if (-not (Test-Path -LiteralPath $jobPath -PathType Leaf)) { Write-Output 'KTK_U
 if (([IO.File]::GetAttributes($jobPath) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'user_runner_job_untrusted' }
 $job = Get-Content -LiteralPath $jobPath -Raw | ConvertFrom-Json
 $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-if ($job.schema -ne 1 -or $job.action -cne 'prepare' -or
+if ($job.schema -ne 1 -or $job.action -notin @('prepare','repair') -or
     [string]$job.attempt -cnotmatch '^[a-f0-9]{32}$' -or
     [long]$job.created_at -gt $now -or [long]$job.expires_at -le $now -or
     ([long]$job.expires_at - [long]$job.created_at) -gt 86400000) { throw 'user_runner_job_untrusted' }

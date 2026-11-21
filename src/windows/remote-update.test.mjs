@@ -269,7 +269,8 @@ test("PowerShell privileged update uses SYSTEM gate and packaged maintenance, ne
   assert.match(unified, /Sync-KTKUserRunner\.ps1/);
   assert.match(unified, /\$updaterUpgradeOnly = \$Version -in @\('0\.18\.34','0\.18\.35','0\.18\.36','0\.18\.38','0\.18\.39','0\.18\.40'\)/);
   assert.match(unified, /\$diagnosticOnly = \$Version -ceq '0\.18\.37'/);
-  assert.match(unified, /if \(\$updaterUpgradeOnly -or \$diagnosticOnly\) \{ \$doLocalAI = \$false \}/);
+  assert.match(unified, /\$userRunnerOnly = \$Version -ceq '0\.18\.41'/);
+  assert.match(unified, /if \(\$updaterUpgradeOnly -or \$diagnosticOnly -or \$userRunnerOnly\) \{ \$doLocalAI = \$false \}/);
   assert.match(unified, /if \(-not \(\$updaterUpgradeOnly -or \$diagnosticOnly\)\) \{ try \{/);
   assert.match(unified, /Upgrade-KTKUpdaterOnce\.ps1'\) -Version \$Version -Schedule/);
   assert.match(unified, /updater-upgrade-registration\.json/);
@@ -299,6 +300,8 @@ test("PowerShell privileged update uses SYSTEM gate and packaged maintenance, ne
   assert.match(runnerSync, /\.ktk-.*\.tmp/);
   assert.match(runnerSync, /\[IO\.File\]::Replace\(\$item\.temp, \$item\.target, \$item\.backup\)/);
   assert.match(runnerSync, /local-ai-job\.json/);
+  assert.match(runnerSync, /\$job\.action -notin @\('prepare','repair'\)/);
+  assert.match(runnerSync, /\[long\]\$job\.expires_at -le \$now/);
   assert.doesNotMatch(runnerSync, /Invoke-Expression|Start-Process|Set-ScheduledTask|Register-ScheduledTask/);
   assert.match(unified, /ps_\{0\}_\{1\}_\{2\}/);
   // This payload executes under the older 0.18.12 updater: it must repair
@@ -315,4 +318,20 @@ test("PowerShell privileged update uses SYSTEM gate and packaged maintenance, ne
   assert.match(installer, /KTK updater upgraded and healthy/);
   assert.match(installer, /Assert-UpdaterReady/);
   assert.doesNotMatch(installer, /(?<![A-Za-z])Invoke-Expression|\biex\b|Set-ExecutionPolicy/i);
+});
+
+test("0.18.41 updates only the approved interactive repair runner, without new model consent", async () => {
+  const unified = await readFile(new URL("../../scripts/Apply-KTKUnifiedRelease.ps1", import.meta.url), "utf8");
+  const runner = await readFile(new URL("../../scripts/Sync-KTKUserRunner.ps1", import.meta.url), "utf8");
+  assert.match(unified, /\$userRunnerOnly = \$Version -ceq '0\.18\.41'/);
+  assert.ok(unified.indexOf("$userRunnerOnly =") < unified.indexOf("if ($updaterUpgradeOnly -or $diagnosticOnly -or $userRunnerOnly) { $doLocalAI = $false }"));
+  assert.match(unified, /if \(-not \(\$updaterUpgradeOnly -or \$diagnosticOnly\)\) \{ try \{\s*\$runnerOutput = @\(& \(Join-Path \$PackagePath 'Sync-KTKUserRunner.ps1'\)/);
+  assert.match(unified, /if \(\$doLocalAI\) \{\s*# Verified user payload is retained/);
+  assert.match(runner, /\$job\.action -notin @\('prepare','repair'\)/);
+  assert.match(runner, /\$job\.schema -ne 1/);
+  assert.match(runner, /\$job\.expires_at -le \$now/);
+  assert.match(runner, /\$task\.Principal\.LogonType -ne 'Interactive'/);
+  assert.match(runner, /\$task\.Principal\.RunLevel -ne 'Limited'/);
+  assert.match(runner, /\[IO\.File\]::Replace\(\$item\.temp, \$item\.target, \$item\.backup\)/);
+  assert.match(runner, /KTK_LOCAL_AI_APPROVED_JOB_REQUEUED/);
 });
