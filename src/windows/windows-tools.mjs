@@ -353,7 +353,7 @@ function Test-KTKFixedUpgradeReceipt([string]$Name) {
       try {
         $value = Get-Content -LiteralPath $file -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
         if ($value.schema -eq 1 -and $value.version -cmatch '^0\\.18\\.[1-9][0-9]{0,3}$' -and
-            $value.status -in @('attempted','scheduled','started','failed','upgraded')) { return 'readable_valid' }
+            $value.status -in @('attempted','scheduled','started','failed','diagnosed','upgraded')) { return 'readable_valid' }
         return 'invalid_schema'
       } catch { return 'unreadable_or_invalid' }
     }
@@ -409,11 +409,11 @@ try {
   pc_oneshot_task_status: PREFIX + `
 $out = [ordered]@{ state='unknown'; last_result=$null }
 try {
-  $task = Get-ScheduledTask -TaskName 'KTKQwenUpdaterIntegrityOnce039' -TaskPath '\\' -ErrorAction Stop
+  $task = Get-ScheduledTask -TaskName 'KTKQwenUpdaterUpgradeOnce040' -TaskPath '\\' -ErrorAction Stop
   $state = [string]$task.State
   $out.state = $(if ($state -in @('Ready','Running','Queued','Disabled')) { $state } else { 'unavailable' })
   try {
-    $info = Get-ScheduledTaskInfo -TaskName 'KTKQwenUpdaterIntegrityOnce039' -TaskPath '\\' -ErrorAction Stop
+    $info = Get-ScheduledTaskInfo -TaskName 'KTKQwenUpdaterUpgradeOnce040' -TaskPath '\\' -ErrorAction Stop
     $out.last_result = [long]$info.LastTaskResult
   } catch {}
 } catch {
