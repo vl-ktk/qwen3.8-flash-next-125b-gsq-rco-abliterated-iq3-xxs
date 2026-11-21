@@ -1,0 +1,92 @@
+# Refresh only the already-owned KTK user task's fixed scripts from the
+# verified Windows update payload. Never runs as a different user, edits task
+# credentials, or invents a new model-download approval.
+param([Parameter(Mandatory=$true)][string]$PackagePath,
+      [Parameter(Mandatory=$true)][string]$Version,
+      [switch]$CheckOnly)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+if ($Version -cnotmatch '^0\.18\.[1-9][0-9]{0,3}$') { throw 'user_runner_version_invalid' }
+$files = @('Run-KTKUserUpdate.mjs','Run-KTKLocalAIJob.mjs','runtime\local-ai-setup.mjs')
+foreach ($relative in $files) {
+    $source = Join-Path $PackagePath $relative
+    if (-not (Test-Path -LiteralPath $source -PathType Leaf) -or
+        ([IO.File]::GetAttributes($source) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'user_runner_payload_incomplete' }
+}
+if ($CheckOnly) { Write-Output 'KTK user runner fixed payload verified (no changes).'; return }
+if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -cne 'S-1-5-18') { throw 'user_runner_requires_system' }
+& (Join-Path $PackagePath 'Verify-KTKPackage.ps1') | Out-Null
+$public = Join-Path $env:ProgramData 'KTK\Updater\public'
+$jobPath = Join-Path $public 'local-ai-job.json'
+if (-not (Test-Path -LiteralPath $jobPath -PathType Leaf)) { Write-Output 'KTK_USER_RUNNER_NO_APPROVED_JOB'; return }
+if (([IO.File]::GetAttributes($jobPath) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'user_runner_job_untrusted' }
+$job = Get-Content -LiteralPath $jobPath -Raw | ConvertFrom-Json
+$now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+if ($job.schema -ne 1 -or $job.action -cne 'prepare' -or
+    [string]$job.attempt -cnotmatch '^[a-f0-9]{32}$' -or
+    [long]$job.created_at -gt $now -or [long]$job.expires_at -le $now -or
+    ([long]$job.expires_at - [long]$job.created_at) -gt 86400000) { throw 'user_runner_job_untrusted' }
+
+$task = Get-ScheduledTask -TaskName 'KTKQwenUserUpdater' -TaskPath '\' -ErrorAction Stop
+if (@($task.Actions).Count -ne 1 -or $task.Principal.LogonType -ne 'Interactive' -or
+    $task.Principal.RunLevel -ne 'Limited' -or $task.State -notin @('Ready','Queued')) { throw 'user_runner_task_not_ready' }
+$node = [string]$task.Actions[0].Execute
+$entry = [string]$task.Actions[0].Arguments
+if ($node -cnotmatch '(?i)^[CD]:\\.+\\AppData\\Local\\KTK\\UserUpdater\\bin\\node\.exe$') { throw 'user_runner_task_path_untrusted' }
+$root = Split-Path (Split-Path $node -Parent) -Parent
+if ($entry -cne ('"' + (Join-Path $root 'Run-KTKUserUpdate.mjs') + '"')) { throw 'user_runner_task_action_untrusted' }
+$sid = [string]$task.Principal.UserId
+if ($sid -notmatch '^S-1-') { $sid = ([Security.Principal.NTAccount]::new($sid)).Translate([Security.Principal.SecurityIdentifier]).Value }
+if ($sid -in @('S-1-5-18','S-1-5-19','S-1-5-20')) { throw 'user_runner_owner_untrusted' }
+foreach ($directory in @($root,(Join-Path $root 'runtime'))) {
+    if (-not (Test-Path -LiteralPath $directory -PathType Container) -or
+        ([IO.File]::GetAttributes($directory) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'user_runner_directory_untrusted' }
+}
+$owner = Get-Content -LiteralPath (Join-Path $root 'owner.json') -Raw | ConvertFrom-Json
+if ($owner.schema -ne 1 -or [string]$owner.sid -cne $sid) { throw 'user_runner_owner_untrusted' }
+
+# Stage and verify every byte before replacing any existing file. A crash
+# between replacements cannot start inference: both job entrypoints are
+# no-inference versions, and a missing matching helper fails closed.
+$changes = @()
+$staged = @()
+$syncSucceeded = $false
+try {
+    foreach ($relative in $files) {
+        $source = Join-Path $PackagePath $relative
+        $target = Join-Path $root $relative
+        if (-not (Test-Path -LiteralPath $target -PathType Leaf) -or
+            ([IO.File]::GetAttributes($target) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'user_runner_existing_file_untrusted' }
+        $digest = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
+        if ((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ceq $digest) { continue }
+        $tmp = $target + '.ktk-' + [guid]::NewGuid().ToString('N') + '.tmp'
+        $backup = $target + '.ktk-' + [guid]::NewGuid().ToString('N') + '.bak'
+        [IO.File]::Copy($source, $tmp, $false)
+        if ((Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash -cne $digest) { throw 'user_runner_staging_checksum' }
+        $staged += @{temp=$tmp;target=$target;backup=$backup;sha256=$digest}
+    }
+    foreach ($item in $staged) {
+        [IO.File]::Replace($item.temp, $item.target, $item.backup)
+        $changes += $item
+        if ((Get-FileHash -LiteralPath $item.target -Algorithm SHA256).Hash -cne $item.sha256) { throw 'user_runner_written_checksum' }
+    }
+    $syncSucceeded = $true
+} catch {
+    for ($index = $changes.Count - 1; $index -ge 0; $index--) {
+        $item = $changes[$index]
+        if (Test-Path -LiteralPath $item.backup -PathType Leaf) {
+            try { [IO.File]::Replace($item.backup, $item.target, $null) } catch { throw 'user_runner_rollback_required' }
+        }
+    }
+    throw 'user_runner_sync_failed'
+} finally {
+    foreach ($item in $staged) {
+        if (Test-Path -LiteralPath $item.temp -PathType Leaf) { Remove-Item -LiteralPath $item.temp -Force }
+        if ($syncSucceeded -and (Test-Path -LiteralPath $item.backup -PathType Leaf)) { Remove-Item -LiteralPath $item.backup -Force }
+    }
+}
+Write-Output 'KTK_USER_RUNNER_SYNCED'
+# Reuse only the existing, unexpired owner-approved attempt; never create one.
+& (Join-Path $env:SystemRoot 'System32\schtasks.exe') /run /tn 'KTKQwenUserUpdater' | Out-Null
+if ($LASTEXITCODE -eq 0) { Write-Output 'KTK_LOCAL_AI_APPROVED_JOB_REQUEUED' }
+else { Write-Output 'KTK_LOCAL_AI_AWAITS_USER_LOGIN' }
