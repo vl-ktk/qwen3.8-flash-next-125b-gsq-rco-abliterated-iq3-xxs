@@ -11,28 +11,34 @@ if ($modeCount -ne 1) { throw 'updater_oneshot_mode_invalid' }
 if ($Version -cnotmatch '^0\.18\.[1-9][0-9]{0,3}$') { throw 'updater_oneshot_version_invalid' }
 $public = Join-Path $env:ProgramData 'KTK\Updater\public'
 $release = Join-Path $public ('release-' + $Version)
-$taskName = 'KTKQwenUpdaterUpgradeOnce'
+$taskName = $(if ($Version -ceq '0.18.35') { 'KTKQwenUpdaterUpgradeOnce035' } else { 'KTKQwenUpdaterUpgradeOnce' })
 $script = Join-Path $release 'Upgrade-KTKUpdaterOnce.ps1'
 $installer = Join-Path $release 'Install-KTKUpdater.ps1'
 $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-foreach ($file in @($script,$installer,(Join-Path $release 'Verify-KTKPackage.ps1'),$powershell)) {
-    if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or
-        ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'updater_oneshot_release_missing' }
+function Assert-KTKOneShotPackage {
+    foreach ($file in @($script,$installer,(Join-Path $release 'Verify-KTKPackage.ps1'),$powershell)) {
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or
+            ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'updater_oneshot_release_missing' }
+    }
+    if (-not (Test-Path -LiteralPath $public -PathType Container) -or
+        ([IO.File]::GetAttributes($public) -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
+        ([IO.File]::GetAttributes($release) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'updater_oneshot_release_untrusted' }
 }
-if (-not (Test-Path -LiteralPath $public -PathType Container) -or
-    ([IO.File]::GetAttributes($public) -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
-    ([IO.File]::GetAttributes($release) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'updater_oneshot_release_untrusted' }
-if ($CheckOnly) { Write-Output 'KTK updater one-shot package path present; no action'; return }
-if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -cne 'S-1-5-18') { throw 'updater_oneshot_requires_system' }
-& (Join-Path $release 'Verify-KTKPackage.ps1') | Out-Null
+if ($CheckOnly) { Assert-KTKOneShotPackage; Write-Output 'KTK updater one-shot package path present; no action'; return }
 $taskArguments = ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $script + '" -Version ' + $Version + ' -Run')
 if ($Schedule) {
+    Assert-KTKOneShotPackage
+    if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -cne 'S-1-5-18') { throw 'updater_oneshot_requires_system' }
+    & (Join-Path $release 'Verify-KTKPackage.ps1') | Out-Null
     if (Get-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction SilentlyContinue) { throw 'updater_oneshot_task_exists' }
     $action = New-ScheduledTaskAction -Execute $powershell -Argument $taskArguments
     $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddSeconds(45)
     $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
     $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 7) -MultipleInstances IgnoreNew -StartWhenAvailable
     Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'One-time verified KTK updater service rotation only' -ErrorAction Stop | Out-Null
+    # A direct scheduled start avoids dependence on a delayed time trigger;
+    # the action itself waits until the prior updater reports final success.
+    Start-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction Stop
     Write-Output 'KTK_UPDATER_UPGRADE_ONESHOT_QUEUED'
     return
 }
@@ -40,6 +46,9 @@ if ($Schedule) {
 $outcome = 'failed'
 $failure = 'updater_oneshot_unknown'
 try {
+    Assert-KTKOneShotPackage
+    if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -cne 'S-1-5-18') { throw 'updater_oneshot_requires_system' }
+    & (Join-Path $release 'Verify-KTKPackage.ps1') | Out-Null
     $task = Get-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction Stop
     if (@($task.Actions).Count -ne 1 -or [string]$task.Actions[0].Execute -ine $powershell -or
         [string]$task.Actions[0].Arguments -cne $taskArguments -or

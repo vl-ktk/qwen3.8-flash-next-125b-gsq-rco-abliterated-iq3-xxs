@@ -155,9 +155,13 @@ test("SYSTEM receipt reports only the fixed LocalAI result and bounded progress"
 test("one-shot SYSTEM updater rotation receipt exposes only bounded result", () => {
   const report = normalizePcInstallDiagnostics({ ...raw.pc_install_diagnostics,
     user_runner_sync: { code: "updater_upgrade_only", version: "0.18.34", at: "2026-11-21T20:00:00.000Z" },
+    updater_upgrade_registration: { version: "0.18.35", status: "scheduled", at: "2026-11-21T20:01:00.000Z",
+      code: null, raw_error: "OWNER_SECRET" },
     updater_upgrade: { version: "0.18.34", status: "failed", at: "2026-11-21T20:02:00.000Z",
       code: "updater_oneshot_update_not_finished", log: "OWNER_SECRET", path: "C:\\PRIVATE" } });
   assert.equal(report.user_runner_sync.code, "updater_upgrade_only");
+  assert.deepEqual(report.updater_upgrade_registration, { version: "0.18.35", status: "scheduled",
+    at: "2026-11-21T20:01:00.000Z", code: null });
   assert.deepEqual(report.updater_upgrade, { version: "0.18.34", status: "failed",
     at: "2026-11-21T20:02:00.000Z", code: "updater_oneshot_update_not_finished" });
   assert.doesNotMatch(JSON.stringify(report), /OWNER_SECRET|PRIVATE/);
@@ -167,6 +171,12 @@ test("one-shot SYSTEM updater rotation receipt exposes only bounded result", () 
   assert.equal(tampered.updater_upgrade.code, null);
   assert.equal(normalizePcInstallDiagnostics({ ...raw.pc_install_diagnostics,
     updater_upgrade: { version: "bad", status: "upgraded", at: "fake" } }).updater_upgrade, null);
+  const registrationFailed = normalizePcInstallDiagnostics({ ...raw.pc_install_diagnostics,
+    updater_upgrade_registration: { version: "0.18.35", at: "2026-11-21T20:00:00.000Z",
+      status: "failed", code: "updater_oneshot_release_missing" } });
+  assert.equal(registrationFailed.updater_upgrade_registration.code, "updater_oneshot_release_missing");
+  assert.equal(normalizePcInstallDiagnostics({ ...raw.pc_install_diagnostics,
+    updater_upgrade_registration: { version: "bad", at: "unverified", status: "scheduled" } }).updater_upgrade_registration, null);
 });
 
 test("PC performance advisor is read-only, reports RAM/VRAM pressure and refuses fictitious cleanups", async () => {

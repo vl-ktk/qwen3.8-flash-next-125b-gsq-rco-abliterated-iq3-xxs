@@ -8,9 +8,9 @@ Set-StrictMode -Version Latest
 try {
 if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -cne 'S-1-5-18') { throw 'unified_update_requires_system' }
 if ($Version -cnotmatch '^0\.18\.[1-9][0-9]{0,3}$') { throw 'unified_update_version_invalid' }
-# One explicitly approved service-only rotation in 0.18.34. Never enqueue
+# One explicitly approved service-only rotation in 0.18.34/0.18.35. Never enqueue
 # another original-user download, even if an older opt-in marker exists.
-$updaterUpgradeOnly = $Version -ceq '0.18.34'
+$updaterUpgradeOnly = $Version -in @('0.18.34','0.18.35')
 # The already-installed 0.18.12 updater launches PowerShell with an explicit
 # limited environment and no PATH. Repair native command lookup INSIDE the
 # verified payload so a remote 0.18.12 -> 0.18.16 update can find sc.exe,
@@ -271,9 +271,32 @@ if ($updaterUpgradeOnly) {
     # Register only a fixed, one-time SYSTEM task. It runs separately after
     # this update child exits; stopping the parent updater here would kill its
     # own update. The original user model task is not touched.
+    $upgradeRegistration = @{schema=1;version=$Version;at=[DateTime]::UtcNow.ToString('o');status='attempted';code=$null}
     try {
         & (Join-Path $release 'Upgrade-KTKUpdaterOnce.ps1') -Version $Version -Schedule
-    } catch { Write-Output 'KTK_UPDATER_UPGRADE_ONESHOT_DEFERRED' }
+        $upgradeRegistration.status = 'scheduled'
+    } catch {
+        $upgradeRegistration.status = 'failed'
+        $reason = [string]$_.Exception.Message
+        if ($reason -cmatch '^updater_oneshot_[a-z_]{3,55}$') { $upgradeRegistration.code = $reason }
+        else { $upgradeRegistration.code = 'updater_oneshot_schedule_failed' }
+        Write-Output 'KTK_UPDATER_UPGRADE_ONESHOT_DEFERRED'
+    } finally {
+        # Bounded SYSTEM-owned receipt: distinguish missing registration from
+        # an action that was scheduled but never fired on the owner's PC.
+        try {
+            $resultFile = Join-Path $public 'updater-upgrade-registration.json'
+            $resultTemp = $resultFile + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+            [IO.File]::WriteAllText($resultTemp, ($upgradeRegistration | ConvertTo-Json -Compress))
+            if (Test-Path -LiteralPath $resultFile) {
+                if (-not (Test-Path -LiteralPath $resultFile -PathType Leaf) -or
+                    ([IO.File]::GetAttributes($resultFile) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'updater_oneshot_receipt_untrusted' }
+                $resultBackup = $resultFile + '.' + [guid]::NewGuid().ToString('N') + '.bak'
+                [IO.File]::Replace($resultTemp,$resultFile,$resultBackup)
+                if (Test-Path -LiteralPath $resultBackup) { Remove-Item -LiteralPath $resultBackup -Force -ErrorAction Stop }
+            } else { [IO.File]::Move($resultTemp,$resultFile) }
+        } catch { Write-Output 'KTK_UPDATER_UPGRADE_REGISTRATION_RECEIPT_UNAVAILABLE' }
+    }
 }
 
 if ($doLocalAI) {
