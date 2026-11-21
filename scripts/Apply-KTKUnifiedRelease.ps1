@@ -191,6 +191,41 @@ try {
         if ([string]$actions[0].Arguments -cne ('"' + $entry + '"')) { throw 'ktk_task_action_untrusted' }
         $taskDiag.task_binary_present = Test-Path -LiteralPath $node -PathType Leaf
         $taskDiag.task_entry_present = Test-Path -LiteralPath $entry -PathType Leaf
+        # Inspect only the fixed KTK LocalAI status file of this validated
+        # interactive task owner. Never read user logs, model files or paths
+        # supplied by a remote caller. A snapshot is not a live progress feed.
+        $taskDiag.local_ai = @{state='missing'}
+        try {
+            $localAiRoot = Join-Path (Split-Path $taskRoot -Parent) 'LocalAI'
+            if (Test-Path -LiteralPath $localAiRoot) {
+                if (-not (Test-Path -LiteralPath $localAiRoot -PathType Container) -or
+                    ([IO.File]::GetAttributes($localAiRoot) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'ktk_local_ai_status_directory_untrusted' }
+                $statusFile = Join-Path $localAiRoot 'status.json'
+                if (Test-Path -LiteralPath $statusFile) {
+                    $statusItem = Get-Item -LiteralPath $statusFile -Force -ErrorAction Stop
+                    if (-not $statusItem.PSIsContainer -and $statusItem.Length -gt 0 -and $statusItem.Length -le 4096 -and
+                        ($statusItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) {
+                        $userStatus = Get-Content -LiteralPath $statusFile -Raw -ErrorAction Stop | ConvertFrom-Json
+                        if ($userStatus.schema -ne 1 -or $userStatus.source -cne 'KTK_user_local_ai_job' -or
+                            $userStatus.status -notin @('running','completed','failed') -or
+                            [string]$userStatus.at -cnotmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$') { throw 'ktk_local_ai_status_untrusted' }
+                        $taskDiag.local_ai = @{state='observed';status=[string]$userStatus.status;at=[string]$userStatus.at}
+                        $phaseField = $userStatus.PSObject.Properties['phase']
+                        $codeField = $userStatus.PSObject.Properties['code']
+                        $doneField = $userStatus.PSObject.Properties['bytes_done']
+                        $totalField = $userStatus.PSObject.Properties['bytes_total']
+                        if ($phaseField -and [string]$phaseField.Value -cmatch '^[a-z0-9_]{1,70}$') { $taskDiag.local_ai.phase=[string]$phaseField.Value }
+                        if ($codeField -and [string]$codeField.Value -cmatch '^[a-z][a-z0-9_]{2,80}$') { $taskDiag.local_ai.code=[string]$codeField.Value }
+                        if ($doneField -and $totalField -and [string]$doneField.Value -cmatch '^\d{1,12}$' -and
+                            [string]$totalField.Value -cmatch '^\d{1,12}$' -and
+                            [long]$totalField.Value -le 100000000000 -and [long]$doneField.Value -le [long]$totalField.Value) {
+                            $taskDiag.local_ai.bytes_done=[long]$doneField.Value
+                            $taskDiag.local_ai.bytes_total=[long]$totalField.Value
+                        }
+                    } else { throw 'ktk_local_ai_status_untrusted' }
+                }
+            }
+        } catch { $taskDiag.local_ai = @{state='unavailable'} }
         try {
             $taskInfo = Get-ScheduledTaskInfo -TaskName 'KTKQwenUserUpdater' -TaskPath '\' -ErrorAction Stop
             $taskDiag.task_last_result = [long]$taskInfo.LastTaskResult

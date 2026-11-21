@@ -312,7 +312,7 @@ try {
         task_last_info=$receipt.task_last_info; task_last_result=$receipt.task_last_result
         task_last_run_utc=$receipt.task_last_run_utc; task_events=$receipt.task_events
         task_event_id=$receipt.task_event_id; task_event_utc=$receipt.task_event_utc
-        task_event_result=$receipt.task_event_result }
+        task_event_result=$receipt.task_event_result; local_ai=$receipt.local_ai }
     }
   }
 } catch {}

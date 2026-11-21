@@ -125,6 +125,33 @@ test("verified SYSTEM task receipt exposes bounded diagnostics without user data
   assert.equal(untrusted.system_task_diagnostic, null);
 });
 
+test("SYSTEM receipt reports only the fixed LocalAI result and bounded progress", () => {
+  const receipt = { version: "0.18.33", at: "2026-11-21T19:15:00.000Z", task_check: "observed",
+    local_ai: { state: "observed", status: "failed", phase: "repairable",
+      code: "local_ai_strata_install_incomplete", at: "2026-11-21T19:14:59.000Z",
+      attempt: "PRIVATE_ATTEMPT", owner: "PRIVATE_OWNER", filename: "C:\\private" } };
+  const normalized = normalizePcInstallDiagnostics({ ...raw.pc_install_diagnostics, system_task_diagnostic: receipt });
+  assert.deepEqual(normalized.system_task_diagnostic.local_ai, {
+    state: "observed", status: "failed", phase: "repairable", code: "local_ai_strata_install_incomplete",
+    at: "2026-11-21T19:14:59.000Z",
+  });
+  assert.doesNotMatch(JSON.stringify(normalized), /PRIVATE_ATTEMPT|PRIVATE_OWNER|private/);
+  const invalid = normalizePcInstallDiagnostics({ ...raw.pc_install_diagnostics,
+    system_task_diagnostic: { ...receipt, local_ai: { ...receipt.local_ai,
+      code: "SECRET C:\\data", phase: "C:\\data", bytes_done: 11, bytes_total: 10 } } });
+  assert.deepEqual(invalid.system_task_diagnostic.local_ai, {
+    state: "observed", status: "failed", phase: null, code: null, at: "2026-11-21T19:14:59.000Z",
+  });
+  const progress = normalizePcInstallDiagnostics({ ...raw.pc_install_diagnostics,
+    system_task_diagnostic: { ...receipt, local_ai: { ...receipt.local_ai, status: "running",
+      bytes_done: 9876, bytes_total: 76966598276 } } });
+  assert.equal(progress.system_task_diagnostic.local_ai.bytes_done, 9876);
+  assert.equal(progress.system_task_diagnostic.local_ai.bytes_total, 76966598276);
+  const missing = normalizePcInstallDiagnostics({ ...raw.pc_install_diagnostics,
+    system_task_diagnostic: { ...receipt, local_ai: { state: "missing" } } });
+  assert.deepEqual(missing.system_task_diagnostic.local_ai, { state: "missing" });
+});
+
 test("PC performance advisor is read-only, reports RAM/VRAM pressure and refuses fictitious cleanups", async () => {
   const ok = normalize();
   const expected = buildPcPerformanceRecommendations(ok);

@@ -142,6 +142,16 @@ export function normalizePcInstallDiagnostics(raw) {
   const systemReport = record(raw.system_task_diagnostic) ? raw.system_task_diagnostic : null;
   const reportTime = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value) ? value : null;
   const systemEventState = ["found", "none", "unavailable"].includes(systemReport?.task_events) ? systemReport.task_events : "unknown";
+  const userAi = record(systemReport?.local_ai) ? systemReport.local_ai : null;
+  const aiState = ["observed", "missing", "unavailable"].includes(userAi?.state) ? userAi.state : "unknown";
+  const aiStatus = aiState === "observed" && ["running", "completed", "failed"].includes(userAi?.status) && reportTime(userAi?.at) ? {
+    state: "observed", status: userAi.status, at: reportTime(userAi.at),
+    phase: /^[a-z0-9_]{1,70}$/.test(userAi.phase ?? "") ? userAi.phase : null,
+    code: /^[a-z][a-z0-9_]{2,80}$/.test(userAi.code ?? "") ? userAi.code : null,
+    ...(Number.isSafeInteger(userAi.bytes_done) && Number.isSafeInteger(userAi.bytes_total) &&
+      userAi.bytes_done >= 0 && userAi.bytes_done <= userAi.bytes_total && userAi.bytes_total <= 100000000000 ?
+      { bytes_done: userAi.bytes_done, bytes_total: userAi.bytes_total } : {}),
+  } : { state: aiState === "observed" ? "unknown" : aiState };
   const systemDiag = systemReport && /^0\.18\.[1-9][0-9]{0,3}$/.test(systemReport.version ?? "") && reportTime(systemReport.at) ? {
     version: systemReport.version, at: reportTime(systemReport.at),
     task_check: ["observed", "unavailable"].includes(systemReport.task_check) ? systemReport.task_check : "unknown",
@@ -154,6 +164,7 @@ export function normalizePcInstallDiagnostics(raw) {
     task_event_id: systemEventState === "found" && [100, 101, 102, 103, 200, 201, 203].includes(systemReport.task_event_id) ? systemReport.task_event_id : null,
     task_event_utc: systemEventState === "found" ? reportTime(systemReport.task_event_utc) : null,
     task_event_result: systemEventState === "found" ? integer(systemReport.task_event_result, 0xFFFFFFFF) : null,
+    local_ai: aiStatus,
   } : null;
   // Scheduler Operational log is only a bounded fallback when the SYSTEM
   // updater's older in-memory task inspector has not been restarted.
