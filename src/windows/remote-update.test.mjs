@@ -267,14 +267,16 @@ test("PowerShell privileged update uses SYSTEM gate and packaged maintenance, ne
   assert.match(unified, /KTK_MCP_UPDATE_ONLY/);
   assert.match(unified, /KTKQwenUserUpdater/);
   assert.match(unified, /Sync-KTKUserRunner\.ps1/);
-  assert.match(unified, /\$updaterUpgradeOnly = \$Version -in @\('0\.18\.34','0\.18\.35'\)/);
+  assert.match(unified, /\$updaterUpgradeOnly = \$Version -in @\('0\.18\.34','0\.18\.35','0\.18\.36'\)/);
   assert.match(unified, /if \(-not \$updaterUpgradeOnly\) \{ try \{/);
   assert.match(unified, /Upgrade-KTKUpdaterOnce\.ps1'\) -Version \$Version -Schedule/);
   assert.match(unified, /updater-upgrade-registration\.json/);
+  assert.match(unified, /if \(\$Version -ceq '0\.18\.36'\) \{ Write-KTKUpgradeRegistration \$upgradeRegistration \}/);
   assert.match(once, /updater_oneshot_requires_system/);
   assert.match(once, /Register-ScheduledTask/);
   assert.match(once, /Start-ScheduledTask/);
   assert.match(once, /KTKQwenUpdaterUpgradeOnce035/);
+  assert.match(once, /KTKQwenUpdaterUpgradeOnce036/);
   assert.match(once, /Unregister-ScheduledTask/);
   assert.match(once, /\$status\.status -ceq 'updated'/);
   assert.match(once, /& \$installer -Live/);
