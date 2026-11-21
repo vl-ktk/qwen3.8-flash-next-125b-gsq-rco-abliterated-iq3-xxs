@@ -164,8 +164,8 @@ test("MCP reads only the fixed KTK SYSTEM task receipt and sanitizes all fields"
     assert.equal(options.timeout, 9000);
     return { stdout: JSON.stringify({ state: "not_found" }) };
   } });
-  assert.match(oneShotScript, /KTKQwenUpdaterUpgradeOnce036/);
-  assert.match(oneShotScript, /Get-ScheduledTaskInfo -TaskName 'KTKQwenUpdaterUpgradeOnce036'/);
+  assert.match(oneShotScript, /KTKQwenUpdaterUpgradeOnce038/);
+  assert.match(oneShotScript, /Get-ScheduledTaskInfo -TaskName 'KTKQwenUpdaterUpgradeOnce038'/);
   const tools = createWindowsToolRegistry({ runWindowsQuery: async name => name === "pc_user_task_status" ?
     { user_task_status: "not_found", task_event_state: "unavailable" } :
     name === "pc_oneshot_task_status" ? { state: "not_found", last_result: 1, secret: "PRIVATE_FILE" } :

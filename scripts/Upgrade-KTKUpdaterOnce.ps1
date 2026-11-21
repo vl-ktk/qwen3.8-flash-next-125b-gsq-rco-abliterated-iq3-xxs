@@ -11,7 +11,7 @@ if ($modeCount -ne 1) { throw 'updater_oneshot_mode_invalid' }
 if ($Version -cnotmatch '^0\.18\.[1-9][0-9]{0,3}$') { throw 'updater_oneshot_version_invalid' }
 $public = Join-Path $env:ProgramData 'KTK\Updater\public'
 $release = Join-Path $public ('release-' + $Version)
-$taskName = $(if ($Version -ceq '0.18.36') { 'KTKQwenUpdaterUpgradeOnce036' } elseif ($Version -ceq '0.18.35') { 'KTKQwenUpdaterUpgradeOnce035' } else { 'KTKQwenUpdaterUpgradeOnce' })
+$taskName = $(if ($Version -ceq '0.18.38') { 'KTKQwenUpdaterUpgradeOnce038' } elseif ($Version -ceq '0.18.36') { 'KTKQwenUpdaterUpgradeOnce036' } elseif ($Version -ceq '0.18.35') { 'KTKQwenUpdaterUpgradeOnce035' } else { 'KTKQwenUpdaterUpgradeOnce' })
 $script = Join-Path $release 'Upgrade-KTKUpdaterOnce.ps1'
 $installer = Join-Path $release 'Install-KTKUpdater.ps1'
 $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
