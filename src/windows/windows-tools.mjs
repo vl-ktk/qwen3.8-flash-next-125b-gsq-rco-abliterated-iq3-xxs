@@ -329,10 +329,24 @@ try {
     }
   }
 } catch {}
+$updaterUpgradeRegistration = $null
+try {
+  $registrationFile = Join-Path $env:ProgramData 'KTK\\Updater\\public\\updater-upgrade-registration.json'
+  $registrationItem = Get-Item -LiteralPath $registrationFile -ErrorAction SilentlyContinue
+  if ($registrationItem -and $registrationItem.Length -gt 0 -and $registrationItem.Length -le 2048 -and
+      ($registrationItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) {
+    $receipt = Get-Content -LiteralPath $registrationFile -Raw -ErrorAction Stop | ConvertFrom-Json
+    if ($receipt.schema -eq 1) {
+      $updaterUpgradeRegistration = [pscustomobject]@{ version=$receipt.version; at=$receipt.at
+        status=$receipt.status; code=$receipt.code }
+    }
+  }
+} catch {}
 [pscustomobject]@{ services=$services; pending_reboot=$pending; pending_reboot_sources=$pendingSources
   mcp_directory_exists=$mcpDirectory; cuda_driver_dll_present=$cudaDriverDll
   strata_processes=$strataProcesses; updater_status=$updaterStatus; user_runner_sync=$runnerSync
-  system_task_diagnostic=$systemTaskDiag; updater_upgrade=$updaterUpgrade } |
+  system_task_diagnostic=$systemTaskDiag; updater_upgrade=$updaterUpgrade
+  updater_upgrade_registration=$updaterUpgradeRegistration } |
   ConvertTo-Json -Depth 5 -Compress
 `,
   // Task Scheduler may block for tens of seconds on some Windows machines.

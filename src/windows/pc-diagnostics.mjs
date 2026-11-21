@@ -142,10 +142,16 @@ export function normalizePcInstallDiagnostics(raw) {
   const systemReport = record(raw.system_task_diagnostic) ? raw.system_task_diagnostic : null;
   const reportTime = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value) ? value : null;
   const upgrade = record(raw.updater_upgrade) ? raw.updater_upgrade : null;
+  const registration = record(raw.updater_upgrade_registration) ? raw.updater_upgrade_registration : null;
   const upgradeStatus = upgrade && /^0\.18\.[1-9][0-9]{0,3}$/.test(upgrade.version ?? "") && reportTime(upgrade.at) &&
     ["upgraded", "failed"].includes(upgrade.status) ? {
       version: upgrade.version, at: reportTime(upgrade.at), status: upgrade.status,
       code: /^updater_oneshot_[a-z_]{3,55}$/.test(upgrade.code ?? "") ? upgrade.code : null,
+    } : null;
+  const registrationStatus = registration && /^0\.18\.[1-9][0-9]{0,3}$/.test(registration.version ?? "") && reportTime(registration.at) &&
+    ["attempted", "scheduled", "failed"].includes(registration.status) ? {
+      version: registration.version, at: reportTime(registration.at), status: registration.status,
+      code: /^updater_oneshot_[a-z_]{3,55}$/.test(registration.code ?? "") ? registration.code : null,
     } : null;
   const systemEventState = ["found", "none", "unavailable"].includes(systemReport?.task_events) ? systemReport.task_events : "unknown";
   const userAi = record(systemReport?.local_ai) ? systemReport.local_ai : null;
@@ -189,6 +195,7 @@ export function normalizePcInstallDiagnostics(raw) {
     mcp_directory_exists: bool(raw.mcp_directory_exists),
     updater_status: updater,
     updater_upgrade: upgradeStatus,
+    updater_upgrade_registration: registrationStatus,
     user_runner_sync: sync,
     system_task_diagnostic: systemDiag,
     strata_processes: running, strata_user_scope: "unknown_in_service_context",
