@@ -10,7 +10,7 @@ if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -cne 'S-1-5-18
 if ($Version -cnotmatch '^0\.18\.[1-9][0-9]{0,3}$') { throw 'unified_update_version_invalid' }
 # One explicitly approved service-only rotation in 0.18.34/0.18.35. Never enqueue
 # another original-user download, even if an older opt-in marker exists.
-$updaterUpgradeOnly = $Version -in @('0.18.34','0.18.35','0.18.36','0.18.38')
+$updaterUpgradeOnly = $Version -in @('0.18.34','0.18.35','0.18.36','0.18.38','0.18.39')
 # Diagnostic-only release: update MCP's fixed read-only queries while leaving
 # the resident updater, Task Scheduler and approved user/model job untouched.
 $diagnosticOnly = $Version -ceq '0.18.37'
@@ -150,7 +150,7 @@ function Write-KTKUpgradeRegistration([hashtable]$Value) {
     } catch { Write-Output 'KTK_UPDATER_UPGRADE_REGISTRATION_RECEIPT_UNAVAILABLE' }
 }
 $upgradeRegistration = @{schema=1;version=$Version;at=[DateTime]::UtcNow.ToString('o');status='attempted';code=$null}
-if ($Version -in @('0.18.36','0.18.38')) { Write-KTKUpgradeRegistration $upgradeRegistration }
+if ($Version -in @('0.18.36','0.18.38','0.18.39')) { Write-KTKUpgradeRegistration $upgradeRegistration }
 
 # The live MCP transaction always gets its normal health gate and rollback.
 & (Join-Path $PackagePath 'Maintain-KTKMCP.ps1') -Action Update -PackagePath $PackagePath -Resume -UpdaterApproved

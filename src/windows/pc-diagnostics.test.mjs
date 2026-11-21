@@ -163,7 +163,7 @@ test("one-shot SYSTEM updater rotation receipt exposes only bounded result", () 
   assert.deepEqual(report.updater_upgrade_registration, { version: "0.18.35", status: "scheduled",
     at: "2026-11-21T20:01:00.000Z", code: null });
   assert.deepEqual(report.updater_upgrade, { version: "0.18.34", status: "failed",
-    at: "2026-11-21T20:02:00.000Z", code: "updater_oneshot_update_not_finished" });
+    at: "2026-11-21T20:02:00.000Z", code: "updater_oneshot_update_not_finished", integrity_checks: null });
   assert.doesNotMatch(JSON.stringify(report), /OWNER_SECRET|PRIVATE/);
   const tampered = normalizePcInstallDiagnostics({ ...raw.pc_install_diagnostics,
     updater_upgrade: { version: "0.18.34", status: "upgraded", at: "2026-11-21T20:02:00.000Z",
@@ -194,6 +194,25 @@ test("fixed one-shot task and two receipt probes cannot disclose paths, errors o
     updater_oneshot_task: { state: "C:\\SECRET", last_result: -1 } });
   assert.deepEqual(invalid.updater_receipt_probe, { registration: "unknown", completion: "unknown" });
   assert.deepEqual(invalid.updater_oneshot_task, { state: "unknown", last_result: null });
+});
+
+test("SYSTEM integrity diagnostic reports only fixed booleans and never rotates on diagnosis", () => {
+  const report = normalizePcInstallDiagnostics({ ...raw.pc_install_diagnostics,
+    updater_upgrade: { version: "0.18.39", at: "2026-11-21T21:15:00.000Z", status: "diagnosed", code: null,
+      integrity_checks: { action_single: true, executable_exact: true, arguments_exact: true,
+        principal_literal: false, principal_resolves_system: true, account: "PRIVATE_ID", command: "C:\\SECRET" },
+      path: "C:\\PRIVATE" } });
+  assert.deepEqual(report.updater_upgrade, { version: "0.18.39", at: "2026-11-21T21:15:00.000Z",
+    status: "diagnosed", code: null, integrity_checks: { action_single: true, executable_exact: true,
+      arguments_exact: true, principal_literal: false, principal_resolves_system: true } });
+  assert.doesNotMatch(JSON.stringify(report), /PRIVATE|SECRET|command|account/);
+  const invalid = normalizePcInstallDiagnostics({ ...raw.pc_install_diagnostics,
+    updater_upgrade: { version: "0.18.39", at: "2026-11-21T21:15:00.000Z", status: "diagnosed",
+      integrity_checks: { action_single: "false", executable_exact: 1, arguments_exact: null,
+        principal_literal: false, principal_resolves_system: true } } });
+  assert.equal(invalid.updater_upgrade.integrity_checks.action_single, null);
+  assert.equal(invalid.updater_upgrade.integrity_checks.executable_exact, null);
+  assert.equal(invalid.updater_upgrade.integrity_checks.principal_literal, false);
 });
 
 test("PC performance advisor is read-only, reports RAM/VRAM pressure and refuses fictitious cleanups", async () => {

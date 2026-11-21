@@ -144,9 +144,16 @@ export function normalizePcInstallDiagnostics(raw) {
   const upgrade = record(raw.updater_upgrade) ? raw.updater_upgrade : null;
   const registration = record(raw.updater_upgrade_registration) ? raw.updater_upgrade_registration : null;
   const upgradeStatus = upgrade && /^0\.18\.[1-9][0-9]{0,3}$/.test(upgrade.version ?? "") && reportTime(upgrade.at) &&
-    ["upgraded", "failed"].includes(upgrade.status) ? {
+    ["upgraded", "failed", "diagnosed"].includes(upgrade.status) ? {
       version: upgrade.version, at: reportTime(upgrade.at), status: upgrade.status,
       code: /^updater_oneshot_[a-z_]{3,55}$/.test(upgrade.code ?? "") ? upgrade.code : null,
+      integrity_checks: record(upgrade.integrity_checks) ? {
+        action_single: bool(upgrade.integrity_checks.action_single),
+        executable_exact: bool(upgrade.integrity_checks.executable_exact),
+        arguments_exact: bool(upgrade.integrity_checks.arguments_exact),
+        principal_literal: bool(upgrade.integrity_checks.principal_literal),
+        principal_resolves_system: bool(upgrade.integrity_checks.principal_resolves_system),
+      } : null,
     } : null;
   const registrationStatus = registration && /^0\.18\.[1-9][0-9]{0,3}$/.test(registration.version ?? "") && reportTime(registration.at) &&
     ["attempted", "scheduled", "failed"].includes(registration.status) ? {
