@@ -70,7 +70,7 @@ jobs:
         shell: powershell
         run: |
           $scripts = & node .github/tests/diagnostic-contract.mjs --scripts | ConvertFrom-Json
-          if ($scripts.Count -ne 8) { throw 'Missing embedded diagnostic script' }
+            if ($scripts.Count -ne 9) { throw 'Missing embedded diagnostic script' }
           foreach ($entry in $scripts) {
             $errors = $null; $tokens = $null
             $null = [System.Management.Automation.Language.Parser]::ParseInput($entry.script, [ref]$tokens, [ref]$errors)
