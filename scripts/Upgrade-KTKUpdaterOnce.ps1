@@ -11,7 +11,7 @@ if ($modeCount -ne 1) { throw 'updater_oneshot_mode_invalid' }
 if ($Version -cnotmatch '^0\.18\.[1-9][0-9]{0,3}$') { throw 'updater_oneshot_version_invalid' }
 $public = Join-Path $env:ProgramData 'KTK\Updater\public'
 $release = Join-Path $public ('release-' + $Version)
-$taskName = $(if ($Version -ceq '0.18.39') { 'KTKQwenUpdaterIntegrityOnce039' } elseif ($Version -ceq '0.18.38') { 'KTKQwenUpdaterUpgradeOnce038' } elseif ($Version -ceq '0.18.36') { 'KTKQwenUpdaterUpgradeOnce036' } elseif ($Version -ceq '0.18.35') { 'KTKQwenUpdaterUpgradeOnce035' } else { 'KTKQwenUpdaterUpgradeOnce' })
+$taskName = $(if ($Version -ceq '0.18.40') { 'KTKQwenUpdaterUpgradeOnce040' } elseif ($Version -ceq '0.18.39') { 'KTKQwenUpdaterIntegrityOnce039' } elseif ($Version -ceq '0.18.38') { 'KTKQwenUpdaterUpgradeOnce038' } elseif ($Version -ceq '0.18.36') { 'KTKQwenUpdaterUpgradeOnce036' } elseif ($Version -ceq '0.18.35') { 'KTKQwenUpdaterUpgradeOnce035' } else { 'KTKQwenUpdaterUpgradeOnce' })
 $script = Join-Path $release 'Upgrade-KTKUpdaterOnce.ps1'
 $installer = Join-Path $release 'Install-KTKUpdater.ps1'
 $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -74,7 +74,12 @@ try {
         $outcome = 'diagnosed'
         $failure = $null
     } else {
-    if (-not ($singleAction -and $exactExecutable -and $exactArguments -and $principalLiteral)) { throw 'updater_oneshot_task_untrusted' }
+    # Windows can return the same LocalSystem principal as a localized account
+    # name instead of literal SYSTEM. The live 0.18.39 receipt proved that its
+    # SID resolves to S-1-5-18. Version .40 accepts ONLY that exact SID,
+    # keeping the single-action, executable and arguments checks unchanged.
+    $trustedPrincipal = $(if ($Version -ceq '0.18.40') { $principalSystemSid } else { $principalLiteral })
+    if (-not ($singleAction -and $exactExecutable -and $exactArguments -and $trustedPrincipal)) { throw 'updater_oneshot_task_untrusted' }
     $statusPath = Join-Path $env:ProgramData 'KTK\Updater\status.json'
     $deadline = [DateTime]::UtcNow.AddMinutes(3)
     $ready = $false

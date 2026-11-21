@@ -267,13 +267,13 @@ test("PowerShell privileged update uses SYSTEM gate and packaged maintenance, ne
   assert.match(unified, /KTK_MCP_UPDATE_ONLY/);
   assert.match(unified, /KTKQwenUserUpdater/);
   assert.match(unified, /Sync-KTKUserRunner\.ps1/);
-  assert.match(unified, /\$updaterUpgradeOnly = \$Version -in @\('0\.18\.34','0\.18\.35','0\.18\.36','0\.18\.38','0\.18\.39'\)/);
+  assert.match(unified, /\$updaterUpgradeOnly = \$Version -in @\('0\.18\.34','0\.18\.35','0\.18\.36','0\.18\.38','0\.18\.39','0\.18\.40'\)/);
   assert.match(unified, /\$diagnosticOnly = \$Version -ceq '0\.18\.37'/);
   assert.match(unified, /if \(\$updaterUpgradeOnly -or \$diagnosticOnly\) \{ \$doLocalAI = \$false \}/);
   assert.match(unified, /if \(-not \(\$updaterUpgradeOnly -or \$diagnosticOnly\)\) \{ try \{/);
   assert.match(unified, /Upgrade-KTKUpdaterOnce\.ps1'\) -Version \$Version -Schedule/);
   assert.match(unified, /updater-upgrade-registration\.json/);
-  assert.match(unified, /if \(\$Version -in @\('0\.18\.36','0\.18\.38','0\.18\.39'\)\) \{ Write-KTKUpgradeRegistration \$upgradeRegistration \}/);
+  assert.match(unified, /if \(\$Version -in @\('0\.18\.36','0\.18\.38','0\.18\.39','0\.18\.40'\)\) \{ Write-KTKUpgradeRegistration \$upgradeRegistration \}/);
   // Regression: KTK-only service rotation must create the public release and
   // registration receipt while model installation is deliberately disabled.
   assert.match(unified, /}\s*\$public = \$null\s*\$release = \$null[\s\S]*?if \(\$doLocalAI -or \$updaterUpgradeOnly\) \{\s*\$public = Join-Path/);
@@ -284,8 +284,11 @@ test("PowerShell privileged update uses SYSTEM gate and packaged maintenance, ne
   assert.match(once, /KTKQwenUpdaterUpgradeOnce036/);
   assert.match(once, /KTKQwenUpdaterUpgradeOnce038/);
   assert.match(once, /KTKQwenUpdaterIntegrityOnce039/);
+  assert.match(once, /KTKQwenUpdaterUpgradeOnce040/);
   assert.match(once, /\$Version -ceq '0\.18\.39'[\s\S]*?\$outcome = 'diagnosed'/);
   assert.match(once, /if \(\$Version -ceq '0\.18\.39' -and \$integrityChecks\)/);
+  assert.match(once, /\$trustedPrincipal = \$\(if \(\$Version -ceq '0\.18\.40'\) \{ \$principalSystemSid \} else \{ \$principalLiteral \}\)/);
+  assert.match(once, /\$singleAction -and \$exactExecutable -and \$exactArguments -and \$trustedPrincipal/);
   assert.match(once, /Unregister-ScheduledTask/);
   assert.match(once, /\$status\.status -ceq 'updated'/);
   assert.match(once, /& \$installer -Live/);
