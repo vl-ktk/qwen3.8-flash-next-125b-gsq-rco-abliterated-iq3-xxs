@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { execFile } from "node:child_process";
-import { lstat, readFile, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -14,6 +14,40 @@ const VERSION = /^0\.18\.[1-9]\d{0,3}$/;
 const HEX = /^[a-f0-9]{64}$/;
 const SAFE_PATH = /^[A-Za-z0-9][A-Za-z0-9_./-]{0,180}$/;
 const fail = code => { throw Object.assign(new Error(code), { code }); };
+
+// The original Windows user task has no console. Report only a fixed error
+// category when it fails BEFORE the Local AI worker can create status.json.
+// This is never a SYSTEM write and contains no paths, identities or logs.
+export async function recordUserTaskFailure(error, { platform = process.platform,
+  localAppData = process.env.LOCALAPPDATA, inspect = lstat, makeDir = mkdir,
+  read = readFile, write = writeFile, now = () => Date.now() } = {}) {
+  if (platform !== "win32" || !localAppData || !path.win32.isAbsolute(localAppData) ||
+      /\\Windows\\(?:ServiceProfiles|System32\\config\\systemprofile)/i.test(localAppData)) return false;
+  const root = path.win32.join(localAppData, "KTK");
+  const dir = path.win32.join(root, "LocalAI");
+  try {
+    for (const folder of [root, dir]) {
+      const item = await inspect(folder).catch(e => e?.code === "ENOENT" ? null : Promise.reject(e));
+      if (item && (!item.isDirectory() || item.isSymbolicLink())) return false;
+      if (!item) await makeDir(folder);
+    }
+    const file = path.win32.join(dir, "status.json");
+    const item = await inspect(file).catch(e => e?.code === "ENOENT" ? null : Promise.reject(e));
+    if (item && (!item.isFile() || item.isSymbolicLink())) return false;
+    try {
+      const prior = JSON.parse(await read(file, "utf8"));
+      if (prior.source === "KTK_user_local_ai_job" && prior.status === "failed" &&
+          Number.isFinite(Date.parse(prior.at)) && Math.abs(now() - Date.parse(prior.at)) < 30000) return true;
+    } catch { /* No reliable recent worker error. */ }
+    const raw = error?.code;
+    const code = raw === "EACCES" || raw === "EPERM" ? "local_ai_user_file_access_denied" :
+      raw === "ENOENT" ? "local_ai_user_file_missing" :
+      typeof raw === "string" && /^[a-z][a-z0-9_]{2,80}$/.test(raw) ? raw : "local_ai_user_entrypoint_failed";
+    await write(file, JSON.stringify({ schema: 1, source: "KTK_user_local_ai_job",
+      status: "failed", phase: "entrypoint", at: new Date(now()).toISOString(), code }) + "\n", { mode: 0o600 });
+    return true;
+  } catch { return false; }
+}
 
 export function checkUserUpdateJob(job) {
   if (!job || Array.isArray(job) || typeof job !== "object" ||
@@ -114,8 +148,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToP
     const local = await runLocalAiUserJob();
     if (!["no_approved_local_ai_job", "already_prepared"].includes(local.status)) return local;
     return runUserUpdate();
-  })().then(result => process.stdout.write(JSON.stringify(result) + "\n"), error => {
-    process.stderr.write(JSON.stringify({ status: "failed", code: error?.code || "user_update_failed" }) + "\n");
+  })().then(result => process.stdout.write(JSON.stringify(result) + "\n"), async error => {
+    await recordUserTaskFailure(error);
+    const safe = typeof error?.code === "string" && /^[a-z][a-z0-9_]{2,80}$/.test(error.code) ? error.code : "user_update_failed";
+    process.stderr.write(JSON.stringify({ status: "failed", code: safe }) + "\n");
     process.exitCode = 1;
   });
 }

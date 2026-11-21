@@ -151,7 +151,7 @@ try {
         ([IO.File]::GetAttributes($reportRoot) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'user_runner_report_directory_untrusted' }
     $report = @{schema=1;code=$runnerCode;version=$Version;at=[DateTime]::UtcNow.ToString('o')}
     try {
-        if ($runnerCode -eq 'approved_job_requeued') { Start-Sleep -Milliseconds 1800 }
+        if ($runnerCode -eq 'approved_job_requeued') { Start-Sleep -Milliseconds 5000 }
         $task = Get-ScheduledTask -TaskName 'KTKQwenUserUpdater' -TaskPath '\' -ErrorAction Stop
         $taskInfo = Get-ScheduledTaskInfo -TaskName 'KTKQwenUserUpdater' -TaskPath '\' -ErrorAction Stop
         $report.task_state = [string]$task.State
