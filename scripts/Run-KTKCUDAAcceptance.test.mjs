@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { runAcceptanceJob, validateAcceptanceJob } from "./Run-KTKCUDAAcceptance.mjs";
+import { runAcceptanceJob, validateAcceptanceJob, verifyAcceptanceUser } from "./Run-KTKCUDAAcceptance.mjs";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 
 const now = 1800000000000;
 const job = { schema: 1, action: "cuda_manual_acceptance", attempt: "1".repeat(32), created_at: now - 1000, expires_at: now + 119000 };
@@ -19,8 +24,46 @@ function fixture(overrides = {}) {
 test("dedicated acceptance task consumes one fresh fixed request before GPU work", async () => {
   const f = fixture();
   assert.equal((await runAcceptanceJob(f.options)).status, "passed");
-  assert.deepEqual(f.calls, ["owner", "directories", "lock", "consume", "gpu", "unlock"]);
+  assert.deepEqual(f.calls, ["directories", "owner", "lock", "consume", "gpu", "unlock"]);
   assert.equal(f.reports.at(-1).runtime_state, "stopped");
+});
+
+test("PowerShell UTF8 owner marker keeps exact limited-user identity checks", async () => {
+  const sid = "S-1-5-21-1-2-3-1001", owner = { schema: 1, sid };
+  let raw = "\uFEFF" + JSON.stringify(owner);
+  if (process.platform === "win32") {
+    const dir = await mkdtemp(path.join(tmpdir(), "ktk-owner-bom-"));
+    try {
+      const file = path.join(dir, "owner.json");
+      const ps = path.win32.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+      const script = `@{schema=1;sid='${sid}'} | ConvertTo-Json -Compress | Set-Content -LiteralPath '${file.replaceAll("'", "''")}' -Encoding UTF8`;
+      await promisify(execFile)(ps, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true });
+      raw = await readFile(file, "utf8");
+      assert.equal(raw.charCodeAt(0), 0xfeff, "actual Windows PowerShell 5.1 writer must reproduce BOM");
+    } finally {
+      assert.ok(path.resolve(dir).startsWith(path.resolve(tmpdir()) + path.sep) && /^ktk-owner-bom-/.test(path.basename(dir)));
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+  const options = { read: async () => raw, invokeCommand: async () => ({ stdout: JSON.stringify({ sid, elevated: false }) }) };
+  await verifyAcceptanceUser("C:\\Users\\Owner\\AppData\\Local", options);
+  for (const identity of [{ sid, elevated: true }, { sid: "S-1-5-18", elevated: false }, { sid: "S-1-5-21-9-8-7-1002", elevated: false }]) {
+    await assert.rejects(verifyAcceptanceUser("C:\\Users\\Owner\\AppData\\Local", { ...options,
+      invokeCommand: async () => ({ stdout: JSON.stringify(identity) }) }), /original_limited_user_required/);
+  }
+  await assert.rejects(verifyAcceptanceUser("C:\\Users\\Owner\\AppData\\Local", { ...options, read: async () => "invalid" }), /owner_marker_invalid/);
+});
+
+test("early owner or lock failure produces a bounded receipt without consuming or loading", async () => {
+  for (const failed of ["owner", "lock"]) {
+    const code = failed === "owner" ? "acceptance_original_limited_user_required" : "acceptance_setup_busy";
+    const throws = async () => { throw Object.assign(Error(code), { code }); };
+    const f = fixture(failed === "owner" ? { verifyUser: throws } : { acquireLock: throws });
+    await assert.rejects(runAcceptanceJob(f.options), new RegExp(code));
+    assert.equal(f.reports.at(-1).status, "failed");
+    assert.equal(f.reports.at(-1).code, code);
+    assert.ok(!f.calls.includes("consume") && !f.calls.includes("gpu"));
+  }
 });
 
 test("invalid/expired requests, service accounts and consumed jobs never run inference", async () => {

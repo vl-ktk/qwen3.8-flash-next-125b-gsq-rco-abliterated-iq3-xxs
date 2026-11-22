@@ -21,26 +21,31 @@ async function regular(file, max = 4096) {
   return readFile(file, "utf8");
 }
 
-async function interactiveIdentity(localAppData) {
-  const owner = JSON.parse(await regular(path.win32.join(localAppData, "KTK", "UserUpdater", "owner.json")));
+export async function verifyAcceptanceUser(localAppData, { read = regular, invokeCommand = invoke } = {}) {
+  let owner;
+  // Windows PowerShell 5.1 Set-Content -Encoding UTF8 writes this existing
+  // installer-owned marker with a BOM. It is encoding, never identity evidence.
+  try { owner = JSON.parse((await read(path.win32.join(localAppData, "KTK", "UserUpdater", "owner.json"))).replace(/^\uFEFF/, "")); }
+  catch { fail("acceptance_owner_marker_invalid"); }
   const sys = process.env.SystemRoot || "C:\\Windows";
   const ps = path.win32.join(sys, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   const script = "$i=[Security.Principal.WindowsIdentity]::GetCurrent();$p=[Security.Principal.WindowsPrincipal]::new($i);[pscustomobject]@{sid=$i.User.Value;elevated=$p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)}|ConvertTo-Json -Compress";
-  const result = await invoke(ps, ["-NoProfile", "-NonInteractive", "-Command", script],
+  const result = await invokeCommand(ps, ["-NoProfile", "-NonInteractive", "-Command", script],
     { shell: false, windowsHide: true, timeout: 10000, maxBuffer: 4096 });
-  const current = JSON.parse(result.stdout);
+  let current;
+  try { current = JSON.parse(result.stdout.replace(/^\uFEFF/, "")); }
+  catch { fail("acceptance_identity_response_invalid"); }
   if (owner.schema !== 1 || owner.sid !== current.sid || current.elevated !== false ||
       ["S-1-5-18", "S-1-5-19", "S-1-5-20"].includes(current.sid)) fail("acceptance_original_limited_user_required");
 }
 
 export async function runAcceptanceJob({ platform = process.platform, localAppData = process.env.LOCALAPPDATA,
   programData = process.env.ProgramData, now = Date.now, readJob = regular,
-  verifyUser = interactiveIdentity, acquireLock = exclusiveUserLock, run = null,
+  verifyUser = verifyAcceptanceUser, acquireLock = exclusiveUserLock, run = null,
   consume = null, report = null, verifyDirectories = null } = {}) {
   if (platform !== "win32" || !localAppData || !programData || !path.win32.isAbsolute(localAppData) ||
       /\\Windows\\(?:ServiceProfiles|System32\\config\\systemprofile)/i.test(localAppData)) fail("acceptance_interactive_windows_user_required");
   const job = validateAcceptanceJob(JSON.parse(await readJob(path.win32.join(programData, "KTK", "Updater", "public", "cuda-acceptance-job.json"))), now());
-  await verifyUser(localAppData);
   const dir = path.win32.join(localAppData, "KTK", "LocalAI");
   const checkDirectories = verifyDirectories ?? (async () => {
     for (const folder of [path.win32.join(localAppData, "KTK"), dir]) {
@@ -49,7 +54,6 @@ export async function runAcceptanceJob({ platform = process.platform, localAppDa
     }
   });
   await checkDirectories();
-  const unlock = await acquireLock();
   const writeReport = report ?? (async value => {
     await checkDirectories();
     const target = path.win32.join(dir, "cuda-acceptance.json");
@@ -60,7 +64,15 @@ export async function runAcceptanceJob({ platform = process.platform, localAppDa
       at: new Date(now()).toISOString(), ...value }) + "\n", { flag: "wx", mode: 0o600 });
     await rename(temp, target);
   });
+  let unlock = null;
+  let phase = "verifying_original_limited_user";
   try {
+    // Report bounded bootstrap failures after verifying the user's own report
+    // directories. No GPU or request consumption precedes identity validation.
+    await verifyUser(localAppData);
+    phase = "acquiring_setup_lock";
+    unlock = await acquireLock();
+    phase = "consuming_approved_request";
     // Consume before any inference, even if the task subsequently crashes.
     // This task has NO logon/startup trigger and cannot replay an old request.
     if (consume) await consume(job);
@@ -73,7 +85,7 @@ export async function runAcceptanceJob({ platform = process.platform, localAppDa
     await writeReport({ status: "running", phase: "explicit_owner_acceptance" });
     const action = run ?? (await import("./runtime/sc117-acceptance.mjs")).runSc117ManualAcceptance;
     const result = await action({ approved: true,
-      onStage: phase => writeReport({ status: "running", phase }) });
+      onStage: value => { phase = value; return writeReport({ status: "running", phase }); } });
     if (result?.status !== "passed" || result.inference_verified !== true || result.runtime_state !== "stopped" ||
         result.backend !== "cuda" || result.assets_sha256_verified !== 6 || result.cuda_engine?.version !== "0.1.63" ||
         !["cuda12", "cuda13"].includes(result.cuda_engine.variant) || result.manual_cycles?.length !== 2 ||
@@ -84,9 +96,9 @@ export async function runAcceptanceJob({ platform = process.platform, localAppDa
     return { status: "passed", attempt: job.attempt, runtime_state: "stopped" };
   } catch (error) {
     const code = /^(?:acceptance|sc117)_[a-z0-9_]{1,80}$/.test(error?.code ?? "") ? error.code : "acceptance_failed";
-    await writeReport({ status: "failed", phase: "manual_attention", code, runtime_state: "unknown" });
+    await writeReport({ status: "failed", phase, code, runtime_state: "unknown" });
     throw Object.assign(new Error(code), { code });
-  } finally { await unlock(); }
+  } finally { if (unlock) await unlock(); }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {

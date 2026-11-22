@@ -72,3 +72,14 @@ test("MCP exposes only fixed acceptance plans and confirmations with updater aut
   await assert.rejects(registry.call("local_ai_acceptance_run", { ...confirmation, command: "anything" }), /confirmation_required/);
   assert.equal(createWindowsToolRegistry().has("local_ai_acceptance_run"), false);
 });
+
+test("a reportless task exposes only bounded scheduler failure evidence", async () => {
+  const inspect = info => inspectKtkAcceptanceTask({ invokeCommand: async () => ({ stdout: JSON.stringify({ ...ready, ...info, report: null }) }) });
+  const result = await inspect({ task_last_result: 1, task_last_run_utc: "2026-11-22T15:40:00.0000000Z" });
+  assert.equal(result.status, "not_reported");
+  assert.equal(result.task_last_result, 1);
+  assert.equal(result.task_last_run_utc, "2026-11-22T15:40:00.0000000Z");
+  const invalid = await inspect({ task_last_result: "private text", task_last_run_utc: "private text" });
+  assert.equal(invalid.task_last_result, null);
+  assert.equal(invalid.task_last_run_utc, null);
+});
