@@ -22,7 +22,8 @@
 - [x] ALEX подтвердил .47 MCP updated, user_runner_synced и resident Updater upgraded; модель/repair обновлением не запускались.
 - [x] Владелец передал новую одноразовую фразу. Попытка 99444684e8fbe508500bf3f53b24a130, 15:52:01 UTC: Running/rehashing_six_pinned_assets с matching report. Исходный SID/Limited gate пройден; queued/rehash не считать GPU-успехом.
 - [x] Попытка 99444684… прошла fresh rehash шести файлов и signed CUDA inventory, затем завершилась failed/initial_cuda_test 15:53:11 UTC: sc117_runtime_start_unconfirmed_manual_attention_required. Это отрицательная приёмка.
-- [ ] Сначала ограниченно выяснить текущий runtime/причину startup failure, не останавливать неизвестные процессы; затем исправить и подтвердить настоящий CUDA-ответ и остановку.
+- [ ] .48: Windows/Edge CI и проверенный service-only выпуск для пассивного local_ai_acceptance_status. Прочитать только fixed runtime metadata/host-log signatures/loopback port, не менять user runtime и не повторять запуск вслепую.
+- [ ] По фактам устранить startup failure, затем новый отдельно подтверждённый настоящий CUDA-ответ и остановка.
 - [ ] Подтвердить два настоящих локальных HTTP-цикла панели: загрузка → вопрос → непустой ответ → выгрузка → повтор. Сохранить actual answers, время, stopped, доступную RAM/VRAM telemetry.
 - [ ] Независимо проверить завершение своего runtime после теста. Исторический user-task report остаётся independent_verification:false и сам не доказывает текущее состояние GPU.
 - [ ] Проверить визуальный сценарий панели в исходной интерактивной сессии ALEX. Ручной запуск: %LOCALAPPDATA%\KTK\UserUpdater\Start-KTKLocalChat.cmd; открытие панели оставляет модель unloaded. Использовать только напечатанный локальный URL с session fragment.
