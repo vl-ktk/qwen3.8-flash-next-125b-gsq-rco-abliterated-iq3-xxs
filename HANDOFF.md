@@ -1,5 +1,18 @@
 # HANDOFF — KTK Qwen Windows Local AI — 2026-11-22
 
+## Живая контрольная точка 15:53 UTC: .47 установлена, реальный запуск не подтверждён
+
+- PR #115 слит с exact head **d87452df9b4901b452737754d4c856fd35b4d06b**. Release source **de79519514f20b2d6c0f48e726d98a05b0552c1f**; Windows 45039915847 **6/6 SUCCESS**, Edge 45039915857 SUCCESS; release 45040148198 **3/3 SUCCESS**. 28 targeted local tests, native PS 5.1 BOM/parser, check/check:local-ai PASS.
+- Независимо проверены ZIP .47: внешний **e06d765862d43b7a3335001f8a815b70a49fd19c2025a370320ae5d0b808552a**, вложенный **93ceee8ba17d91963988c6149330188d515d4c33fdff806986283509e7553cee**, source/version и все 72 файла MANIFEST.
+- Worker **v47 ec61ffa8-ea2f-4fc9-9760-cf423258b574**, deployment **1a10b3df-d02e-4f39-91e8-6017f8c5e7a2**, 100%. Ровно каталог .25 → .47, шесть других bindings идентичны, фактически скачанный worker.js SHA-256 **fbf138915f540c278dca08abc9671b673feefc8f1674609612f22dfcc5afb2e6**. Первый update_apply получил release_not_approved до propagation; задание не создавалось. После проверки active catalog повтор принят.
+- ALEX: MCP .47 **updated 15:50:56.008Z**, **user_runner_synced 15:50:52.8802020Z**, resident Updater .47 **upgraded 15:50:59.2631126Z**; три службы Running/Automatic. Repair не повторялся, его полный успешный результат сохранён. Предыдущая CUDA-задача независимо показывает LastTaskResult=1, LastRun=15:37:27 UTC, без отчёта.
+- Владелец передал новую exact one-shot фразу. Новая попытка **99444684e8fbe508500bf3f53b24a130** стартовала **15:52:01 UTC**; trusted task Running, matching report **running / rehashing_six_pinned_assets**, 15:52:02.382Z. Это подтверждает устранение раннего bootstrap-сбоя, но ещё НЕ CUDA/PASS. Пока задача Running, не обновлять KTK/панель и не ставить другие задания.
+- Перед запуском свежая read-only memory audit: RAM total 68,396,376,064, available 50,235,703,296 байт; в top-20 браузер/Discord/лаунчеры, настоящая игра не обнаружена. Никакие процессы/настройки не менялись. nvidia-smi telemetry service-context unavailable — не preparation blocker.
+- Команды profile/runtime дополнительно сверены с exact upstream tag v0.2.17, terminal/strata_cli/cli.py; это read-only проверка API, не замена реального запуска.
+- Конечный matching report попытки 99444684e8fbe508500bf3f53b24a130: **failed / initial_cuda_test**, **sc117_runtime_start_unconfirmed_manual_attention_required**, 15:53:11.334Z, task Ready/LastTaskResult=1. Шесть файлов прошли fresh rehash и signed CUDA inventory до запуска; ответа нет, остановка runtime пока unknown. Не повторять запуск вслепую. Приёмка закрыла panel и dedicated parent; --die-with-pid предусмотрен, но это не независимое доказательство остановки. Служебный process-name снимок показывает strata_processes=[], этого недостаточно для полного GPU PASS. Нужна ограниченная read-only диагностика фиксированного Strata runtime/host log, без вывода сырого журнала/ключей и без остановки неизвестных процессов.
+- Откат .47: проверенные MCP/Updater .46 и Worker v46 **72857a0b-32ef-4dcd-9ddd-4fd7f9fdcb08**, deployment bd7a30b2-1cbc-4c86-862c-c6fe62fcbdfe; user helper/panel .45 из проверенного release. Модель/partials сохранять; штатная транзакция Updater имеет previous package rollback. Старые release assets не удалены.
+
+
 ## ALEX: 0.18.46 подтверждена; ранний сбой CUDA-приёмки и кандидат 0.18.47
 
 - PR #114 слит с точным head c0f1013b71a8c8fb01440544e9944f642af43c9d; release source **fb73a4714abad45e97adff573343770119340981**. Windows CI 45038406024 **6/6 SUCCESS**, Edge 45038405933 SUCCESS; release 45038813309 **3/3 SUCCESS**. Нативный SCM smoke проверил текущую manifest-версию.
