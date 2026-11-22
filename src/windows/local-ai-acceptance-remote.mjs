@@ -50,6 +50,10 @@ function Read-KTKRuntimeEvidence([string]$LocalRoot) {
         required_file_missing='FileNotFoundError|WinError 2[^0-9]'
         access_denied='PermissionError|Access is denied|WinError 5[^0-9]'
         windows_dll_missing='0xC0000135|3221225781|-1073741515|WinError 126[^0-9]|DLL load failed'
+        windows_dll_entry_missing='0xC0000139|3221225785|-1073741511'
+        windows_bad_image='0xC000007B|3221225595|-1073741701'
+        windows_access_violation='0xC0000005|3221225477|-1073741819'
+        cpu_instruction_unsupported='0xC000001D|3221225501|-1073741795|Illegal instruction'
         cuda_out_of_memory='CUDA_ERROR_OUT_OF_MEMORY|cudaErrorMemoryAllocation|out of memory'
         cuda_driver_incompatible='CUDA driver version is insufficient|unsupported display driver|cudaErrorInsufficientDriver'
         port_in_use='address already in use|port .* (?:in use|busy)'
@@ -68,7 +72,7 @@ function Read-KTKRuntimeEvidence([string]$LocalRoot) {
 }`;
 
 const EVIDENCE_FINDINGS = new Set(["strata_module_missing", "python_dependency_missing", "python_import_failed", "python_traceback",
-  "required_file_missing", "access_denied", "windows_dll_missing", "cuda_out_of_memory", "cuda_driver_incompatible", "port_in_use",
+  "required_file_missing", "access_denied", "windows_dll_missing", "windows_dll_entry_missing", "windows_bad_image", "windows_access_violation", "cpu_instruction_unsupported", "cuda_out_of_memory", "cuda_driver_incompatible", "port_in_use",
   "cli_arguments_rejected", "parent_exit_cleanup"]);
 export function normalizeRuntimeEvidence(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -76,7 +80,7 @@ export function normalizeRuntimeEvidence(value) {
   return { state: state(value.state), state_record: state(value.state_record), host_log: state(value.host_log),
     host_log_bytes: Number.isSafeInteger(value.host_log_bytes) && value.host_log_bytes >= 0 ? value.host_log_bytes : null,
     host_log_at: typeof value.host_log_at === "string" && /^\d{4}-\d{2}-\d{2}T[0-9:.]+Z$/.test(value.host_log_at) && Number.isFinite(Date.parse(value.host_log_at)) ? value.host_log_at : null,
-    findings: Array.isArray(value.findings) ? [...new Set(value.findings.filter(x => EVIDENCE_FINDINGS.has(x)))].slice(0, 12) : [],
+    findings: Array.isArray(value.findings) ? [...new Set(value.findings.filter(x => EVIDENCE_FINDINGS.has(x)))].slice(0, 16) : [],
     port_listening: typeof value.port_listening === "boolean" ? value.port_listening : null,
     runtime_stopped_verified: false, note: "Fixed log signatures and file/port observations only; no state credentials or raw logs read out." };
 }
