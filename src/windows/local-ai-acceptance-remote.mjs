@@ -206,14 +206,21 @@ const NATIVE_ARGUMENTS = new Set(["--serve", "--pack", "--native", "--ple-gguf",
   "--resident-budget-gib", "--vram-reserve-mib", "--max-context", "--batch", "--batch-groups", "--parallel", "--slots",
   "--max-tokens", "--min-tokens", "--tail-role-token", "--draft", "--draft-conf", "--vision", "--layer-split",
   "--split-skip-if-fits", "--vram-elastic", "--vram-segment-mib", "--draft-costs", "--draft-costs-key", "--peer-device",
-  "--shared-expert-arena", "--batch-telemetry", "--session-save-reclaim", "--slot-save-path"]);
+  "--shared-expert-arena", "--batch-telemetry", "--session-save-reclaim", "--slot-save-path",
+  "--expert-cache", "--expert-profile", "--no-pool", "--no-capture", "--resident-experts", "--mmap-experts",
+  "--kv", "--native-head-gguf", "--native-dense-gguf", "--native-ple-key", "--no-ple", "--stream-token"]);
+const NATIVE_ERROR_MARKERS = new Set(["cpu", "avx2", "avx512", "native", "pack", "model", "gguf", "architecture", "tensor",
+  "expert", "experts", "profile", "cache", "mtp", "draft", "spec", "prefill", "cuda", "device", "driver", "memory",
+  "ram", "vram", "budget", "resident", "commit", "file", "directory", "tokenizer", "argument", "parameter", "option",
+  "serve", "kernel", "backend", "version", "unsupported", "unknown", "invalid", "missing", "failed", "requires", "needs",
+  "cannot", "open", "read", "write", "large", "small", "positive", "negative", "range", "value", "error", "fatal", "usage"]);
 const NATIVE_FINDINGS = new Set(["arguments_rejected", "serve_window_required", "native_iq_window_required", "sampling_resource_invalid",
   "native_source_rejected", "native_ple_required", "native_head_rejected", "native_pack_mismatch", "cpu_avx2_required",
   "cpu_avx512_required", "gpu_device_unavailable", "cuda_api_failed", "cuda_out_of_memory", "windows_commit_limit",
   "draft_head_does_not_fit", "pack_load_failed", "model_family_unsupported"]);
 export const nativeEvidencePowerShell = String.raw`
 function Read-KTKNativeEvidence([string]$ModelRoot) {
-  $out=@{state='unknown';log_bytes=$null;log_at=$null;launch_observed=$false;spec=$null;prefill=$null;unknown_argument='none';findings=@()}
+  $out=@{state='unknown';log_bytes=$null;log_at=$null;launch_observed=$false;spec=$null;prefill=$null;unknown_argument='none';findings=@();error_markers=@();argument_mentions=@()}
   try {
     if(-not $ModelRoot -or -not [IO.Path]::IsPathRooted($ModelRoot)){return $out}
     $dir=Join-Path $ModelRoot 'ktk-runtime'
@@ -240,7 +247,7 @@ function Read-KTKNativeEvidence([string]$ModelRoot) {
       }
     }
     $patterns=@{
-      arguments_rejected='(?m)^unknown argument: '
+      arguments_rejected='(?:unknown|unrecognized|invalid) (?:argument|option|parameter)'
       serve_window_required='strata serve: needs --spec T and --prefill CHUNK'
       native_iq_window_required='is a native [(]IQ[)] pack: it needs --native SHARD1, --spec T'
       sampling_resource_invalid='strata generate: invalid sampling or resource parameter'
@@ -259,14 +266,21 @@ function Read-KTKNativeEvidence([string]$ModelRoot) {
       model_family_unsupported='model family [^\r\n]{0,128}not supported|no engine path for'
     }
     $out.findings=@($patterns.Keys|Where-Object {[regex]::IsMatch($text,$patterns[$_],[Text.RegularExpressions.RegexOptions]::IgnoreCase,[TimeSpan]::FromMilliseconds(100))}|Sort-Object)
-    $bad=[regex]::Matches($text,'(?m)^unknown argument: (--[a-z][a-z0-9-]{0,63})(?:\s|$)',[Text.RegularExpressions.RegexOptions]::None,[TimeSpan]::FromMilliseconds(100))
+    $known=@(NATIVE_ARGUMENT_ALLOWLIST)
+    # A bounded, orderless set of fixed technical markers is not a log line.
+    # Exclude launcher argv and retain no unlisted word or arbitrary value.
+    $errors=@(($text -split [char]10)|Where-Object {$_ -notmatch '^\[strata\] [^\r\n]{1,80} engine started: ' -and [regex]::IsMatch($_,'error|fatal|fail|invalid|unsupported|unknown|unrecognized|requires|needs|cannot|missing|not supported|does not|must|usage:|too (?:large|small)',[Text.RegularExpressions.RegexOptions]::IgnoreCase,[TimeSpan]::FromMilliseconds(100))}) -join ' '
+    $vocabulary=@(NATIVE_ERROR_MARKER_ALLOWLIST)
+    $out.error_markers=@($vocabulary|Where-Object {[regex]::IsMatch($errors,'(?<![A-Za-z0-9_])'+[regex]::Escape($_)+'(?![A-Za-z0-9_])',[Text.RegularExpressions.RegexOptions]::IgnoreCase,[TimeSpan]::FromMilliseconds(100))}|Sort-Object)
+    $out.argument_mentions=@($known|Where-Object {[regex]::IsMatch($errors,'(?<![A-Za-z0-9_-])'+[regex]::Escape($_)+'(?![A-Za-z0-9_-])',[Text.RegularExpressions.RegexOptions]::None,[TimeSpan]::FromMilliseconds(100))}|Sort-Object)
+    $bad=[regex]::Matches($text,'(?:unknown|unrecognized|invalid) (?:argument|option|parameter):? ["'']?(--[a-z][a-z0-9-]{0,63})(?:\s|["'']|$)',[Text.RegularExpressions.RegexOptions]::IgnoreCase,[TimeSpan]::FromMilliseconds(100))
     if($bad.Count -gt 0){$out.unknown_argument='unclassified';$flag=$bad[$bad.Count-1].Groups[1].Value
-      $known=@(NATIVE_ARGUMENT_ALLOWLIST)
       if($flag -cin $known){$out.unknown_argument=$flag}
     }
     $text=$null;return $out
   } catch {$out.state='unavailable';$out.findings=@();$out.unknown_argument='unknown';return $out}
-}`.replace("NATIVE_ARGUMENT_ALLOWLIST", [...NATIVE_ARGUMENTS].map(x => "'" + x + "'").join(","));
+}`.replace("NATIVE_ARGUMENT_ALLOWLIST", [...NATIVE_ARGUMENTS].map(x => "'" + x + "'").join(","))
+  .replace("NATIVE_ERROR_MARKER_ALLOWLIST", [...NATIVE_ERROR_MARKERS].map(x => "'" + x + "'").join(","));
 
 function normalizeNativeEvidence(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -277,6 +291,8 @@ function normalizeNativeEvidence(value) {
     spec: Number.isInteger(value.spec) && value.spec >= 0 && value.spec <= 99999 ? value.spec : null,
     prefill: Number.isInteger(value.prefill) && value.prefill >= 0 && value.prefill <= 99999 ? value.prefill : null,
     unknown_argument: NATIVE_ARGUMENTS.has(value.unknown_argument) || ["none", "unknown", "unclassified"].includes(value.unknown_argument) ? value.unknown_argument : "unknown",
+    error_markers: Array.isArray(value.error_markers) ? [...new Set(value.error_markers.filter(x => NATIVE_ERROR_MARKERS.has(x)))].sort().slice(0, 32) : [],
+    argument_mentions: Array.isArray(value.argument_mentions) ? [...new Set(value.argument_mentions.filter(x => NATIVE_ARGUMENTS.has(x)))].sort().slice(0, 16) : [],
     findings: Array.isArray(value.findings) ? [...new Set(value.findings.filter(x => NATIVE_FINDINGS.has(x)))].slice(0, 16) : [] };
 }
 export function normalizeRuntimeEvidence(value) {
