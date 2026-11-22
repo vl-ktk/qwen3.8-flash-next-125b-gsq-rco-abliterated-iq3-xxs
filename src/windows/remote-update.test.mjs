@@ -267,14 +267,14 @@ test("PowerShell privileged update uses SYSTEM gate and packaged maintenance, ne
   assert.match(unified, /KTK_MCP_UPDATE_ONLY/);
   assert.match(unified, /KTKQwenUserUpdater/);
   assert.match(unified, /Sync-KTKUserRunner\.ps1/);
-  assert.match(unified, /\$updaterUpgradeOnly = \$Version -in @\('0\.18\.34','0\.18\.35','0\.18\.36','0\.18\.38','0\.18\.39','0\.18\.40'\)/);
+  assert.match(unified, /\$updaterUpgradeOnly = \$Version -in @\('0\.18\.34','0\.18\.35','0\.18\.36','0\.18\.38','0\.18\.39','0\.18\.40','0\.18\.42'\)/);
   assert.match(unified, /\$diagnosticOnly = \$Version -ceq '0\.18\.37'/);
   assert.match(unified, /\$userRunnerOnly = \$Version -ceq '0\.18\.41'/);
   assert.match(unified, /if \(\$updaterUpgradeOnly -or \$diagnosticOnly -or \$userRunnerOnly\) \{ \$doLocalAI = \$false \}/);
   assert.match(unified, /if \(-not \(\$updaterUpgradeOnly -or \$diagnosticOnly\)\) \{ try \{/);
   assert.match(unified, /Upgrade-KTKUpdaterOnce\.ps1'\) -Version \$Version -Schedule/);
   assert.match(unified, /updater-upgrade-registration\.json/);
-  assert.match(unified, /if \(\$Version -in @\('0\.18\.36','0\.18\.38','0\.18\.39','0\.18\.40'\)\) \{ Write-KTKUpgradeRegistration \$upgradeRegistration \}/);
+  assert.match(unified, /if \(\$Version -in @\('0\.18\.36','0\.18\.38','0\.18\.39','0\.18\.40','0\.18\.42'\)\) \{ Write-KTKUpgradeRegistration \$upgradeRegistration \}/);
   // Regression: KTK-only service rotation must create the public release and
   // registration receipt while model installation is deliberately disabled.
   assert.match(unified, /}\s*\$public = \$null\s*\$release = \$null[\s\S]*?if \(\$doLocalAI -or \$updaterUpgradeOnly\) \{\s*\$public = Join-Path/);
@@ -288,7 +288,7 @@ test("PowerShell privileged update uses SYSTEM gate and packaged maintenance, ne
   assert.match(once, /KTKQwenUpdaterUpgradeOnce040/);
   assert.match(once, /\$Version -ceq '0\.18\.39'[\s\S]*?\$outcome = 'diagnosed'/);
   assert.match(once, /if \(\$Version -ceq '0\.18\.39' -and \$integrityChecks\)/);
-  assert.match(once, /\$trustedPrincipal = \$\(if \(\$Version -ceq '0\.18\.40'\) \{ \$principalSystemSid \} else \{ \$principalLiteral \}\)/);
+  assert.match(once, /\$trustedPrincipal = \$\(if \(\$Version -in @\('0\.18\.40','0\.18\.42'\)\) \{ \$principalSystemSid \} else \{ \$principalLiteral \}\)/);
   assert.match(once, /\$singleAction -and \$exactExecutable -and \$exactArguments -and \$trustedPrincipal/);
   assert.match(once, /Unregister-ScheduledTask/);
   assert.match(once, /\$status\.status -ceq 'updated'/);
@@ -334,4 +334,13 @@ test("0.18.41 updates only the approved interactive repair runner, without new m
   assert.match(runner, /\$task\.Principal\.RunLevel -ne 'Limited'/);
   assert.match(runner, /\[IO\.File\]::Replace\(\$item\.temp, \$item\.target, \$item\.backup\)/);
   assert.match(runner, /KTK_LOCAL_AI_APPROVED_JOB_REQUEUED/);
+});
+
+test("0.18.42 rotates the resident report reader through the service-only update", async () => {
+  const unified = await readFile(new URL("../../scripts/Apply-KTKUnifiedRelease.ps1", import.meta.url), "utf8");
+  const once = await readFile(new URL("../../scripts/Upgrade-KTKUpdaterOnce.ps1", import.meta.url), "utf8");
+  assert.match(unified, /\$updaterUpgradeOnly = \$Version -in @\([^\r\n]*'0\.18\.42'/);
+  assert.match(unified, /if \(\$updaterUpgradeOnly -or \$diagnosticOnly -or \$userRunnerOnly\) \{ \$doLocalAI = \$false \}/);
+  assert.match(unified, /if \(-not \(\$updaterUpgradeOnly -or \$diagnosticOnly\)\) \{ try \{\s*\$runnerOutput/);
+  assert.match(once, /'0\.18\.42'\) \{ 'KTKQwenUpdaterUpgradeOnce042' \}/);
 });

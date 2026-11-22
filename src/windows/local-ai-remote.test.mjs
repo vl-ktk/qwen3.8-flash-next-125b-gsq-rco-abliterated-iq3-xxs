@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { callLocalUpdater, createUpdaterServer } from "./remote-update.mjs";
@@ -149,6 +151,63 @@ test("malformed GUI output cannot impersonate success, leak a path or alter job 
   }) }) });
   assert.equal(failed.gui_last_report?.last_status, "failed");
   assert.equal(failed.gui_last_report?.independent_verification, false);
+});
+
+test("Windows PowerShell reads the exact user receipt and rejects a mixed attempt", { skip: process.platform !== "win32" }, async t => {
+  const fixture = await mkdtemp(path.join(os.tmpdir(), "ktk-local-ai-receipt-"));
+  t.after(() => rm(fixture, { recursive: true, force: true }));
+  const ktk = path.join(fixture, "AppData", "Local", "KTK");
+  const runner = path.join(ktk, "UserUpdater");
+  const reports = path.join(ktk, "LocalAI");
+  await mkdir(runner, { recursive: true });
+  await mkdir(reports);
+  const writeJson = (file, value) => writeFile(file, JSON.stringify(value));
+  await writeJson(path.join(runner, "owner.json"), { schema: 1, sid: "S-1-5-21-111-222-333-1001" });
+  const at = "2026-11-22T13:10:00.000Z";
+  const evidence = { schema: 1, source: "KTK_user_local_ai_job", attempt: id, at };
+  await writeJson(path.join(reports, "status.json"), { ...evidence, status: "completed", phase: "files_prepared_no_inference" });
+
+  const literal = value => "'" + value.replaceAll("'", "''") + "'";
+  const taskFixture = `
+    function Get-ScheduledTask {
+      [pscustomobject]@{
+        State='Ready'
+        Actions=@([pscustomobject]@{
+          Execute=${literal(path.join(runner, "bin", "node.exe"))}
+          Arguments=${literal('"' + path.join(runner, "Run-KTKUserUpdate.mjs") + '"')}
+        })
+        Principal=[pscustomobject]@{LogonType='Interactive';RunLevel='Limited';UserId='S-1-5-21-111-222-333-1001'}
+      }
+    }
+    function Get-ScheduledTaskInfo { throw 'fixture_unavailable' }
+    function Get-WinEvent { throw 'fixture_unavailable' }
+  `;
+  const invokeCommand = (exe, args, options) => promisify(execFile)(exe, [...args.slice(0, 3), taskFixture + args[3]], options);
+
+  const resultPath = path.join(reports, "result.json");
+  const completion = { ...evidence, status: "files_prepared_no_inference", model_hashes_verified_now: true };
+  await writeJson(resultPath, completion);
+  const observed = await inspectKtkUserTask({ invokeCommand });
+  assert.equal(observed.user_task_trusted, true);
+  assert.equal(observed.installation_status, "completed");
+  assert.equal(observed.installation_report_state, "reported");
+  assert.equal(observed.installation_attempt, id);
+  assert.equal(observed.installation_reported_at, at);
+  assert.equal(observed.file_sha256_verified_during_this_attempt, true);
+
+  await writeJson(resultPath, { ...completion, attempt: "b".repeat(32) });
+  const mixed = await inspectKtkUserTask({ invokeCommand });
+  assert.equal(mixed.user_task_trusted, true);
+  assert.equal(mixed.installation_status, "unknown");
+  assert.equal(mixed.installation_report_state, "unavailable");
+  assert.equal(mixed.file_sha256_verified_during_this_attempt, undefined);
+
+  await rm(path.join(reports, "status.json"));
+  await rm(resultPath);
+  const missing = await inspectKtkUserTask({ invokeCommand });
+  assert.equal(missing.user_task_trusted, true);
+  assert.equal(missing.installation_status, "not_started");
+  assert.equal(missing.installation_report_state, "missing");
 });
 
 test("SYSTEM queues only a validated fixed user task job in pre-existing protected folder", async t => {
