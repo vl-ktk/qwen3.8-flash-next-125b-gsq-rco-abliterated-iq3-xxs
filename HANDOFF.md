@@ -1,5 +1,18 @@
 # HANDOFF — KTK Qwen Windows Local AI — 2026-11-22
 
+## ALEX .48 подтверждена; кандидат .49 для диагностики под исходным пользователем
+
+- PR #117 exact head **3aed64a2b6a5382b66833a8a5794a4948b37b547**, source **594effb7f40995af2d0d807caf1167307cd988da**; Windows 45041763503 **6/6 SUCCESS**, Edge 45041763529 SUCCESS, release 45041987517 **3/3 SUCCESS**.
+- Внешний ZIP .48 **f5f435f617e3840881f670eaccfae589eedbbd64db3ce65eaf3df54bedd0e564**, внутренний **f41bb7ac92b34b65605656f5e2a848962a72f67218b84cfc1bbab0d0fd92bcb1**, все 72 файла/source/version независимо сверены.
+- Worker **v48 d5160d91-8ab4-459f-934b-d44bceb65cd6**, deployment **9dbc0133-7887-44f9-86a4-aa143c10e674**, 100%; код SHA-256 fbf138915f540c278dca08abc9671b673feefc8f1674609612f22dfcc5afb2e6 неизменен, шесть иных bindings идентичны. Ротирована ровно .26 → .48.
+- Первая Windows-попытка .48 остановилась на Directory.Move текущего MCP в previous (maintenance_ps_maintain_275_methodinvocationexception), recovery healthy. Свежее admin_status подтвердило .47 ready; staging штатно очищен catch транзакции. **Один** повтор того же проверенного ZIP успешен: **updated .48 16:12:37.688Z**, resident **upgraded .48 16:12:40.9611055Z**, updater_upgrade_only; user helper/panel .47 не менялись. Три службы Running/Automatic, успешная подготовка 77 ГБ сохранена.
+- Пассивный SYSTEM status не дал причины запуска: runtime_diagnostic.state=unavailable, state_record=absent, host_log=absent, server_log=unknown, port=null, findings=[]; stopped_verified=false. Это не доказывает конкретную ACL-ошибку или отсутствие runtime. Нового GPU-запуска не было.
+- .49 добавляет **отдельный no-inference action runtime_diagnostics** в существующий trusted demand-only original-user dispatcher и новый пустой MCP local_ai_runtime_diagnostics с существующим install OAuth scope. Никаких новых прав, паролей, startup triggers, произвольных путей/команд/prompt. Он требует Ready/исходный SID/Limited/shared setup lock/свежий SYSTEM job и потребляет запрос до действия; GPU branch остаётся за отдельным fresh owner nonce.
+- Diagnostic helper вызывает только закреплённые **runtime status**, **serve --plan**, **components verify** для ktk-sc117-iq3xxs, затем те же ограниченные log signatures от исходного пользователя. Exact upstream CLI v0.2.17 подтверждает возврат serve --plan ДО server_main; components verify не принимает --full (исправлено по исходнику). Нет start/verify-generation/load/stop/repair/download. Результат **diagnosed**, model_started=false/inference_tested=false/inference_verified=false; он никогда не превращается в CUDA PASS. Старый failed CUDA attempt и факты остаются выше/в Git.
+- Локально 34 Windows/controller/helper tests PASS и отдельный scope gate PASS; check:local-ai и Worker dry-run PASS. Расширенный local suite 87/88: известный Windows portability дефект старого SQLite-теста /tmp, не скрыт; hosted Linux полного suite и native Windows CI обязательны перед выпуском.
+- .49 обновляет фиксированные user helper/module и резидентный reader без запуска задания. После установки отдельно вызвать диагностический tool, дождаться diagnosed и только по фактам исправлять startup. Rollback: MCP/Updater .48, user helper/panel .47, Worker v48; model files/partials сохранять. Телефон после настоящего локального успеха.
+
+
 ## Кандидат .48: пассивная диагностика startup failure, без нового запуска
 
 - После конечного failed 99444684… модель не перезапускается вслепую. .48 — service-only MCP/Updater, user helper/panel остаются .47; repair, download, acceptance не ставятся.

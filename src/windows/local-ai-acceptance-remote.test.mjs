@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createAcceptanceController, inspectKtkAcceptanceTask, validateAcceptanceConfirmation, runtimeEvidencePowerShell, normalizeRuntimeEvidence } from "./local-ai-acceptance-remote.mjs";
+import { createAcceptanceController, inspectKtkAcceptanceTask, validateAcceptanceConfirmation, runtimeEvidencePowerShell, normalizeRuntimeEvidence, readOriginalUserRuntimeDiagnostics } from "./local-ai-acceptance-remote.mjs";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -72,10 +72,55 @@ test("MCP exposes only fixed acceptance plans and confirmations with updater aut
   await registry.call("local_ai_acceptance_prepare", {});
   await registry.call("local_ai_acceptance_run", confirmation);
   await registry.call("local_ai_acceptance_status", {});
-  assert.deepEqual(calls.map(c => c[0]), ["acceptance_preview", "acceptance_run", "acceptance_status"]);
+  await registry.call("local_ai_runtime_diagnostics", {});
+  assert.deepEqual(calls.map(c => c[0]), ["acceptance_preview", "acceptance_run", "acceptance_status", "runtime_diagnostics"]);
+  await assert.rejects(registry.call("local_ai_runtime_diagnostics", { command: "runtime start" }), /invalid_arguments/);
   await assert.rejects(registry.call("local_ai_acceptance_prepare", { autoload: true }), /invalid_arguments/);
   await assert.rejects(registry.call("local_ai_acceptance_run", { ...confirmation, command: "anything" }), /confirmation_required/);
   assert.equal(createWindowsToolRegistry().has("local_ai_acceptance_run"), false);
+});
+
+test("original-user diagnostics allow only status, serve plan and component verification", async () => {
+  const calls = [];
+  const result = await readOriginalUserRuntimeDiagnostics({ localAppData: "C:\\Users\\Owner\\AppData\\Local",
+    prepare: async () => ({ python: "C:\\fixed\\python.exe", entry: "C:\\fixed\\strata.py", strataRoot: "C:\\fixed" }),
+    invokeCommand: async (_exe, args) => {
+      calls.push(args);
+      if (args[0] === "-NoProfile") return { stdout: JSON.stringify({ state: "observed", findings: ["python_import_failed"] }) };
+      if (args[1] === "serve") throw Object.assign(Error("private"), { code: 5, stdout: JSON.stringify({ schema_version: 1, ok: false,
+        error: { code: 5, message: "No module named 'numpy'; PRIVATE_KEY_NEVER_RETURN" } }) });
+      return { stdout: JSON.stringify({ schema_version: 1, ok: true, state: "stopped" }) };
+    } });
+  assert.deepEqual(calls.slice(0, 3).map(args => args.slice(1)), [
+    ["runtime", "status", "--profile", "ktk-sc117-iq3xxs", "--output", "json"],
+    ["serve", "--profile", "ktk-sc117-iq3xxs", "--plan", "--output", "json"],
+    ["components", "verify", "--profile", "ktk-sc117-iq3xxs", "--output", "json"]]);
+  assert.equal(result.model_started, false);assert.equal(result.inference_tested, false);
+  assert.equal(result.runtime_stopped_observed, true);
+  assert.equal(result.commands[1].ok, false);assert.deepEqual(result.commands[1].missing_modules, ["numpy"]);
+  assert.ok(!JSON.stringify(result).includes("PRIVATE_KEY"));
+});
+
+test("diagnostic dispatch queues a no-inference action without manufacturing CUDA approval", async () => {
+  const jobs = [];
+  const controller = createAcceptanceController({ newId: () => attempt,
+    inspectPreparation: async () => ({ user_task_trusted: true, installation_status: "completed", job_status: "not_running" }),
+    inspect: async () => ready, queue: async job => jobs.push(job) });
+  const result = await controller.diagnose();
+  assert.equal(result.starts_model, false);assert.equal(jobs[0].action, "runtime_diagnostics");
+  await assert.rejects(controller.run(confirmation), /expired_or_mismatch/);
+});
+
+test("a diagnosed report is never accepted as CUDA generation evidence", async () => {
+  const diagnostics = { diagnostics_only: true, model_started: false, inference_tested: false,
+    commands: ["runtime_status", "serve_plan", "components_verify"].map(name => ({ name, ok: true, exit_code: 0, state: "stopped" })) };
+  const report = { schema: 1, source: "KTK_user_cuda_acceptance", action: "runtime_diagnostics", attempt,
+    at: "2026-11-22T16:20:00Z", status: "diagnosed", phase: "original_user_runtime_diagnostics", diagnostics };
+  const inspect = value => inspectKtkAcceptanceTask({ invokeCommand: async () => ({ stdout: JSON.stringify({ ...ready, job_action: "runtime_diagnostics", report: value }) }) });
+  const result = await inspect(report);
+  assert.equal(result.status, "diagnosed");assert.equal(result.inference_verified, false);
+  assert.equal(result.diagnostics.runtime_stopped_observed, true);
+  assert.equal((await inspect({ ...report, status: "passed", inference_verified: true })).status, "unknown");
 });
 
 test("a reportless task exposes only bounded scheduler failure evidence", async () => {
