@@ -96,12 +96,27 @@ const readState = async location => {
 };
 // Fixed error codes identify the failed step without returning vendor stderr,
 // local paths, command arguments or environment values to remote status APIs.
+function strataCommandFailure(stage, stderr) {
+  if (stage === "strata_terminal_install_failed" && typeof stderr === "string") {
+    if (stderr.includes("the release folder's signed feed could not be verified")) return "strata_terminal_feed_unverified";
+    if (stderr.includes("the archive could not be unpacked")) return "strata_terminal_unpack_failed";
+    if (stderr.includes("could not start. Check that this computer can open") || stderr.includes("the download stopped:")) {
+      return "strata_terminal_network_failed";
+    }
+    if (stderr.includes("does not match the release's checksum")) return "strata_terminal_checksum_failed";
+  }
+  return stage;
+}
+
 const safeCall = async (invoke, executable, args, env, cwd, timeout, failureCode) => {
+  let result;
   try {
-    const result = await invoke(executable, args, { env, cwd, windowsHide: true, shell: false, timeout, maxBuffer: 256 * 1024, encoding: "utf8" });
-    if (result?.exitCode && result.exitCode !== 0) fail(failureCode);
-    return result;
-  } catch { fail(failureCode); }
+    result = await invoke(executable, args, { env, cwd, windowsHide: true, shell: false, timeout, maxBuffer: 256 * 1024, encoding: "utf8" });
+  } catch (error) {
+    fail(strataCommandFailure(failureCode, error?.stderr));
+  }
+  if (result?.exitCode && result.exitCode !== 0) fail(strataCommandFailure(failureCode, result.stderr));
+  return result;
 };
 
 export function verifyStrataEngineInventory(stdout, config = lock) {
@@ -156,6 +171,7 @@ export async function installStrata({ ownerApproved = false, platform = process.
     const systemRoot = process.env.SystemRoot || "C:\\Windows";
     const env = {
       SystemRoot: systemRoot, WINDIR: systemRoot,
+      ComSpec: path.win32.join(systemRoot, "System32", "cmd.exe"), PATHEXT: ".COM;.EXE;.BAT;.CMD",
       PATH: `${path.win32.join(systemRoot, "System32")};${systemRoot}`,
       LOCALAPPDATA: localAppData ?? "", USERPROFILE: process.env.USERPROFILE ?? "",
       TEMP: process.env.TEMP ?? "", TMP: process.env.TMP ?? "",

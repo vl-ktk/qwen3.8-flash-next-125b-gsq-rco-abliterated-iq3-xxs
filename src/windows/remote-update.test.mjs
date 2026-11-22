@@ -269,7 +269,7 @@ test("PowerShell privileged update uses SYSTEM gate and packaged maintenance, ne
   assert.match(unified, /Sync-KTKUserRunner\.ps1/);
   assert.match(unified, /\$updaterUpgradeOnly = \$Version -in @\('0\.18\.34','0\.18\.35','0\.18\.36','0\.18\.38','0\.18\.39','0\.18\.40','0\.18\.42'\)/);
   assert.match(unified, /\$diagnosticOnly = \$Version -ceq '0\.18\.37'/);
-  assert.match(unified, /\$userRunnerOnly = \$Version -ceq '0\.18\.41'/);
+  assert.match(unified, /\$userRunnerOnly = \$Version -in @\('0\.18\.41','0\.18\.43'\)/);
   assert.match(unified, /if \(\$updaterUpgradeOnly -or \$diagnosticOnly -or \$userRunnerOnly\) \{ \$doLocalAI = \$false \}/);
   assert.match(unified, /if \(-not \(\$updaterUpgradeOnly -or \$diagnosticOnly\)\) \{ try \{/);
   assert.match(unified, /Upgrade-KTKUpdaterOnce\.ps1'\) -Version \$Version -Schedule/);
@@ -323,7 +323,7 @@ test("PowerShell privileged update uses SYSTEM gate and packaged maintenance, ne
 test("0.18.41 updates only the approved interactive repair runner, without new model consent", async () => {
   const unified = await readFile(new URL("../../scripts/Apply-KTKUnifiedRelease.ps1", import.meta.url), "utf8");
   const runner = await readFile(new URL("../../scripts/Sync-KTKUserRunner.ps1", import.meta.url), "utf8");
-  assert.match(unified, /\$userRunnerOnly = \$Version -ceq '0\.18\.41'/);
+  assert.match(unified, /\$userRunnerOnly = \$Version -in @\('0\.18\.41','0\.18\.43'\)/);
   assert.ok(unified.indexOf("$userRunnerOnly =") < unified.indexOf("if ($updaterUpgradeOnly -or $diagnosticOnly -or $userRunnerOnly) { $doLocalAI = $false }"));
   assert.match(unified, /if \(-not \(\$updaterUpgradeOnly -or \$diagnosticOnly\)\) \{ try \{\s*\$runnerOutput = @\(& \(Join-Path \$PackagePath 'Sync-KTKUserRunner.ps1'\)/);
   assert.match(unified, /if \(\$doLocalAI\) \{\s*# Verified user payload is retained/);
@@ -343,4 +343,17 @@ test("0.18.42 rotates the resident report reader through the service-only update
   assert.match(unified, /if \(\$updaterUpgradeOnly -or \$diagnosticOnly -or \$userRunnerOnly\) \{ \$doLocalAI = \$false \}/);
   assert.match(unified, /if \(-not \(\$updaterUpgradeOnly -or \$diagnosticOnly\)\) \{ try \{\s*\$runnerOutput/);
   assert.match(once, /'0\.18\.42'\) \{ 'KTKQwenUpdaterUpgradeOnce042' \}/);
+});
+
+test("0.18.43 refreshes the original user's fixed diagnostic runner without requeueing", async () => {
+  const unified = await readFile(new URL("../../scripts/Apply-KTKUnifiedRelease.ps1", import.meta.url), "utf8");
+  const runner = await readFile(new URL("../../scripts/Sync-KTKUserRunner.ps1", import.meta.url), "utf8");
+  assert.match(unified, /\$userRunnerOnly = \$Version -in @\('0\.18\.41','0\.18\.43'\)/);
+  assert.match(unified, /\$userRunnerOnly\) \{ \$doLocalAI = \$false \}/);
+  assert.match(runner, /\$syncOnly = \$Version -ceq '0\.18\.43'/);
+  assert.match(runner, /\$syncOnly -and \$task.State -ne 'Ready'/);
+  assert.match(runner, /if \(\$syncOnly\) \{ return \}[^]*?schtasks\.exe/);
+  for (const file of ["strata-installer.mjs", "sc117-model.mjs", "sc117-inference.mjs"]) {
+    assert.ok(runner.includes("runtime\\" + file));
+  }
 });

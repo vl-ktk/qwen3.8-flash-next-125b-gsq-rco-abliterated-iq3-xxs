@@ -167,3 +167,18 @@ test("explicit local recovery removes only an incomplete KTK attempt, never a re
   assert.equal((await recoverIncompleteStrata(options(root))).status, "incomplete_install_removed");
   assert.equal(await fileExists(root), false);
 });
+
+test("terminal release errors return fixed categories without exposing vendor details", async t => {
+  const parent = await temp(t);
+  for (const [stderr, code] of [
+    ["the release folder's signed feed could not be verified", "strata_terminal_feed_unverified"],
+    ["the archive could not be unpacked", "strata_terminal_unpack_failed"],
+    ["the download stopped:", "strata_terminal_network_failed"],
+    ["does not match the release's checksum", "strata_terminal_checksum_failed"],
+  ]) {
+    const root = path.join(parent, code, "Strata");
+    await assert.rejects(installStrata({ ...options(root), getScript: async () => Buffer.from("fixture"),
+      invoke: async () => { throw Object.assign(new Error("private log"), { stderr: stderr + " private log" }); } }),
+      error => error.code === code && error.message === code);
+  }
+});
