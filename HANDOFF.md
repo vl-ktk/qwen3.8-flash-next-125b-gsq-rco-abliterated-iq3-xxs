@@ -1,28 +1,33 @@
-# HANDOFF — KTK Qwen Windows Local AI — 2026-11-21 21:40 UTC
+# HANDOFF — KTK Qwen Windows Local AI — 2026-11-22
 
-## Текущий проверенный результат
+## Источник и проверенная версия
 
-**Источник:** GitHub `main`, PR #102, code commit `b075b269847f090f25a803b5983a537d74380877`, релиз `ktk-update-v0.18.40`. Git code rollback: `e7eab68130ad2162cd9de233324954d7853b8c87` (версия .39). GitHub prerelease ZIP SHA-256 `c3f983b12ab2bb756324e0f55a1fce517b4f99855520daf827bb8b24bbe77a4e`, unsigned Windows Setup.exe SHA-256 `a40da9e0268b003dda9962300f10e209c262551cdb57bb59c3db460c8d0b8342`. Тесты: 262/262, npm check, diff check, Windows CI 6/6, Edge PASS, release CI 3/3.
+- Источник кода: GitHub `vl-ktk/qwen3.8-flash-next-125b-gsq-rco-abliterated-iq3-xxs`, `main`. Последний кодовый коммит для релиза 0.18.41: `68ce365b05625a7aabdd65b2c94d855628e6d2bd` (PR #103). Данный HANDOFF — отдельное обновление документации.
+- GitHub prerelease `ktk-update-v0.18.41` опубликован. `KTK-Update-0.18.41.zip`: 61,663,320 байт, GitHub asset digest SHA-256 `ae67e28521c33f32e98d459784f99c2a2a7f8b2e5fdf42eab2e416ab837279a4`. Соседний `.sha256`-файл опубликован. Проверены через GitHub API коммит релиза и статусы `Publish verified Windows update release` (run 44953880025) и `Edge OAuth checks` (run 44953879950): оба SUCCESS. Независимый локальный hash скачанного ZIP в этой сессии НЕ вычислялся.
+- Кодовый откат до 0.18.40: коммит `b075b269847f090f25a803b5983a537d74380877` (PR #102); предыдущее описание версии 0.18.40 находится в истории HANDOFF.
 
-**Cloudflare:** Worker `qwen125b-mcp` v40 `0c3a359a-823a-4cdd-b585-fe0c081e6aaf`, deployment `e7440c53-8125-424f-acba-23fa52f9718f`, 100%, 7 bindings, approved catalog 20 versions. Worker rollback .39: `2c0b9fcd-0676-4337-b8d1-db7b0afd1890`, deployment `12c42d06-f10b-472c-a4cc-b4bb23ad6bbb`. Перед новой выкладкой перепроверить Worker/version/bindings.
+## Фактически опубликовано без Windows ПК
 
-**ПК друга ALEX/Саша (НЕ ПК владельца):** 2026-11-21 21:34:31Z update status `updated/0.18.40`; 21:35:39Z admin `installed_version=0.18.40`, MCP ready v0.15.2. `KTKQwenMCP`, `KTKQwenTunnel`, `KTKQwenUpdater` все Running/Automatic. Самообновление KTK updater через проверенную SYSTEM one-shot задачу **успешно**: `updater_upgrade.status=upgraded` в 21:34:34Z, `code=null`, receipts registration/completion оба `readable_valid`. Никакого Windows reboot, старта модели, новой загрузки весов не было.
+- 2026-11-22 по разрешению владельца добавлен **только** релиз `0.18.41` в `QWEN_UPDATE_RELEASES_JSON` Cloudflare Worker `qwen125b-mcp`, с точным GitHub ZIP URL и SHA-256 выше.
+- Активен Cloudflare Worker **v41**, version ID `85650c92-54e5-43b1-957f-454068026e88`, deployment ID `5b8056bd-0a58-40f1-a716-73db46ab977a`, 100% трафика. В рабочем каталоге теперь 21 разрешённая версия, исходные 20 сохранены; все 7 binding names/types, включая три secret_text, остались на месте. Секреты не выводились и не изменялись.
+- **Откат Worker:** v40, version ID `0c3a359a-823a-4cdd-b585-fe0c081e6aaf`, предыдущий deployment ID `e7440c53-8125-424f-acba-23fa52f9718f`. При откате создать новый deployment ровно на v40 после проверки текущего активного ID; не применять без необходимости. Старые 20 версий были в каталоге v40.
+- Это изменение Cloudflare-каталога **не устанавливает** версию на Windows и не запускает скачивание модели.
 
-**Что исправлено .39–.40:** в .39 точная диагностика показала `action_single=true`, `executable_exact=true`, `arguments_exact=true`, `principal_literal=false`, но `principal_resolves_system=true`. .40 проверяет канонический SID `S-1-5-18`, а не строковое написание NT AUTHORITY\\SYSTEM. Остальные integrity-checks не ослаблены; Windows native tests с правильным/неправильным principal прошли. После .40 ротация updater реально состоялась.
+## ПК друга ALEX/Саша: последнее достоверное состояние
 
-## Незаконченная задача: Strata + SC117 IQ3_XXS
+- До отключения ПК последний проверенный KTK installer `0.18.40`, update receipt `updated` в 2026-11-21 21:34:31 UTC; три службы `KTKQwenMCP`, `KTKQwenTunnel`, `KTKQwenUpdater` были Running/Automatic. Текущая Windows-версия после отключения НЕ подтверждена.
+- Cloudflare Tunnel `ktk-qwen125b-friend-pc` API показывает `down`, последняя потеря соединений 2026-11-22 01:39:32 UTC. Владелец подтвердил, что ПК сейчас выключен. Запросы Qwen MCP возвращают `Internal error (-32603)`.
+- Последняя user-task установка Strata/SC117: `strata_command_failed` (исторический SYSTEM snapshot), `task_state=Ready`, `job_status=not_running`, `installation_status=not_started`, actual user-scope shards неизвестны. Это не доказательство отсутствия модели или потери ранее скачанных частей.
+- Требуются Strata v0.2.17 и модель SC117 IQ3_XXS (~76,966,598,276 байт). Статус CUDA/inference неизвестен; модель не запускали. Системная отметка `pending_reboot=true` не доказывает причину сбоя, перезагрузку удалённо не выполнять.
 
-Исторический установленный user task `KTKQwenUserUpdater` возвращал exit 1 в 19:12:31Z; записанный SYSTEM-снимок в 19:12:39Z: `local_ai.status=failed`, `phase=repairable`, `code=strata_command_failed`. Текущий `local_ai_install_status` показывает `task_state=Ready`, `job_status=not_running`, `installation_status=not_started`, `phase=unknown`. Это **не** подтверждение, что модель отсутствует, что все 77 ГБ потеряны или что Strata исправна: USER-данные не видны из SYSTEM. `runtime_check`: machine-wide Strata не обнаружена, `per_user_install_checked=false`, CUDA execution not tested; nvidia-smi от service вернул nonzero (не доказательство неисправности GPU). `pending_reboot=true` от Windows Update/CBS, **не** установленная причина ошибки Strata.
+## Что осталось сделать
 
-Read-only readiness: `C:\\` NVMe около 295 ГБ свободно, `D:\\` NVMe около 1.83 ТБ свободно. Read-only `local_ai_install_prepare(operation=repair)`: операция `ready_for_owner_confirmation`, fixed user-account task, pinned Strata v0.2.17 + SC117 IQ3_XXS, ожидаемый объём ~76,966,598,276 байт, `rollback=Keep already verified shards; retry resumably`, **не запускает CUDA inference / model load**. План требует однократной фразы OWNER в чате, действует 300 секунд; предыдущий preview `cac7dba6c491f70a3555d2291fdfb9e5` НЕ считать постоянным (в случае истечения выпустить новый). **На момент записи repair НЕ отправляли**, скачивание НЕ начинали. Не передавать confirmation за владельца.
+1. Дождаться включения и штатного подключения ПК: Cloudflare Tunnel `healthy`, затем прочитать `admin_status`, `update_status`, `local_ai_install_status`, `pc_install_diagnostics` и зафиксировать текущую установленную Windows-версию.
+2. Только если ПК по-прежнему на `0.18.40` и после перепроверки свежего Cloudflare каталога/версий использовать штатный HMAC-approved `update_apply(version=0.18.41)`; его проверка sha должна быть успешной. Проверить installer receipt, службы и новую версию. Не запускать вручную неподтверждённый unsigned Setup.exe.
+3. Запросить новый read-only `local_ai_install_prepare(operation=repair)`, дождаться свежей owner-chat confirmation для его `plan_id` в пределах 300 секунд, вызвать только фиксированный `local_ai_repair`. Старую confirmation не использовать. Проверить реальный user-scope результат; сохранять проверенные shards и не запускать GPU/model load.
+4. После Strata/weights/pack и отдельной живой Windows/GPU acceptance переходить к stage 4: ручные кнопки load/unload и локальная панель. Черновик PR #88 открыт, не считать его слитым/выложенным или автоматически брать чужую работу.
+5. Перед любой следующей выкладкой проверить заново `main`, Worker deployment, 7 bindings и установленную Windows версию; обновить HANDOFF с новыми id и откатом.
 
-## Следующие действия
+## Границы
 
-1. Получить **новое подтверждение от владельца** на текущий read-only repair preview (в точном формате, указанном MCP). Только после этого вызывать `local_ai_repair` с соответствующим `plan_id` и confirmation; не использовать произвольные команды и не удалять сохранённые shards.
-2. Проверить `local_ai_install_status` / `pc_install_diagnostics` после запуска, отличать старый статический SYSTEM snapshot от фактического user-scope отчёта. Если снова `strata_command_failed`, выявить точную причину без чтения секретов/глобальных изменений.
-3. После проверенной подготовки веса+Strata отдельно разрабатывать/проверять stage 4: localhost-only панель и локальный lifecycle/inference. Нынешний `model_load_control=not_installed_stage_4`; обещать готовую модель нельзя.
-4. Не трогать активные игры, Windows reboot, ACL, секреты, system updates. Не запускать модель автоматически. Перед новым выпуском прочитать свежий HANDOFF и проверять main/Worker/PC версии; после выкладки обновлять этот файл и IDs отката.
-
-## Откат
-
-Git source .39 `e7eab68130ad2162cd9de233324954d7853b8c87`; Cloudflare предыдущая Worker version/deployment указана выше. Для PC откат только штатным проверенным KTK release после отдельного осмысленного решения, без удаления весов. Документационный коммит этого HANDOFF не меняет бинарники.
+Нет Windows reboot, удаления shards, остановки игр/чужих процессов, изменения секретов/ACL или запуска модели. Подготовка релиза и успешный GitHub CI не равны живой CUDA-приёмке. Работы на ПК в этой сессии не производились.
