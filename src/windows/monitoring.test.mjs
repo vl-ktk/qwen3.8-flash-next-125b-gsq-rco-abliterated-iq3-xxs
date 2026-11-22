@@ -158,6 +158,18 @@ test("NVIDIA unavailable is explicit for wrong platform, absent driver, command 
   const failed = await queryNvidiaGpus({ ...present, invoke: async () => { throw Object.assign(Error("driver secret"), { code: 1 }); } });
   assert.equal(failed.reason, "nvidia_smi_nonzero_exit");
   assert.doesNotMatch(JSON.stringify(failed), /secret/);
+  for (const [code, expected] of [[2, "nvidia_smi_invalid_arguments"], [3, "nvidia_smi_unsupported_operation"],
+    [4, "nvidia_nvml_permission_denied"], [6, "nvidia_smi_query_not_found"], [8, "nvidia_gpu_external_power_issue"],
+    [9, "nvidia_driver_not_loaded"], [10, "nvidia_gpu_interrupt_issue"], [12, "nvidia_nvml_library_unavailable"],
+    [13, "nvidia_nvml_unsupported_function"], [14, "nvidia_gpu_inforom_corrupted"],
+    [15, "nvidia_gpu_inaccessible"], [255, "nvidia_internal_driver_error"]]) {
+    const result = await queryNvidiaGpus({ ...present, invoke: async () => {
+      throw Object.assign(Error("PRIVATE_DRIVER_TEXT"), { code });
+    } });
+    assert.equal(result.reason, expected);
+    assert.equal(result.attempts[0].full_reason, expected);
+    assert.doesNotMatch(JSON.stringify(result), /PRIVATE/);
+  }
   assert.equal((await queryNvidiaGpus({ ...present, invoke: async () => ({ stdout: "bad data" }) })).reason, "invalid_gpu_output");
 });
 

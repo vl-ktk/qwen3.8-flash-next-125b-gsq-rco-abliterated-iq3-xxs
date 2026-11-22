@@ -162,6 +162,8 @@ test("runtime evidence rejects arbitrary log text and cannot attest a stopped GP
   assert.deepEqual(value.findings, ["strata_module_missing"]);
   assert.equal(value.host_python_exception, "system_exit");
   assert.equal(value.server_python_exception, "unknown");
+  assert.equal(normalizeRuntimeEvidence({ server_python_exception: "strata_engine_starting" }).server_python_exception, "strata_engine_starting");
+  assert.equal(normalizeRuntimeEvidence({ server_python_exception: "strata_profile_error" }).server_python_exception, "strata_profile_error");
   assert.equal(value.runtime_stopped_verified, false);
   assert.ok(!JSON.stringify(value).includes("secret_token") && !JSON.stringify(value).includes("private") &&
     !JSON.stringify(value).includes("PRIVATE_CUSTOM_EXCEPTION"));
@@ -203,6 +205,21 @@ test("native PowerShell reads only fixed bounded log signatures and state-file m
     await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.server.log"), "Traceback (most recent call last):\nAssertionError\n");
     const noMessage = JSON.parse((await promisify(execFile)(ps, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true })).stdout.trim());
     assert.equal(noMessage.server_python_exception, "assertion_error");
+
+    await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.server.log"), "Traceback (most recent call last):\n  File \"PRIVATE_USER_PATH\", line 1\nstrata_control.runtime.EngineStarting: PRIVATE_ENGINE_MESSAGE\n");
+    const strata = JSON.parse((await promisify(execFile)(ps, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true })).stdout.trim());
+    assert.equal(strata.server_python_exception, "strata_engine_starting");
+    assert.doesNotMatch(JSON.stringify(strata), /PRIVATE_|EngineStarting/);
+
+    await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.server.log"), "Exception Group Traceback (most recent call last):\n  | Traceback (most recent call last):\n  | ProfileError: PRIVATE_PROFILE_MESSAGE\n");
+    const grouped = JSON.parse((await promisify(execFile)(ps, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true })).stdout.trim());
+    assert.equal(grouped.server_python_exception, "strata_profile_error");
+    assert.doesNotMatch(JSON.stringify(grouped), /PRIVATE_|ProfileError/);
+
+    await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.server.log"), "Traceback (most recent call last):\nTypeError: OLDER_MESSAGE\nPrivateVendorError: PRIVATE_LATEST_MESSAGE\n");
+    const chainedUnknown = JSON.parse((await promisify(execFile)(ps, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true })).stdout.trim());
+    assert.equal(chainedUnknown.server_python_exception, "unclassified");
+    assert.doesNotMatch(JSON.stringify(chainedUnknown), /PRIVATE_|OLDER_MESSAGE/);
   } finally {
     assert.ok(path.resolve(dir).startsWith(path.resolve(tmpdir()) + path.sep) && /^ktk-runtime-evidence-/.test(path.basename(dir)));
     await rm(dir, { recursive: true, force: true });
