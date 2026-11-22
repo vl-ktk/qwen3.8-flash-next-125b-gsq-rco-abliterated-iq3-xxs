@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createAcceptanceController, inspectKtkAcceptanceTask, validateAcceptanceConfirmation } from "./local-ai-acceptance-remote.mjs";
+import { createAcceptanceController, inspectKtkAcceptanceTask, validateAcceptanceConfirmation, runtimeEvidencePowerShell, normalizeRuntimeEvidence } from "./local-ai-acceptance-remote.mjs";
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { createWindowsToolRegistry } from "./windows-tools.mjs";
 
 const id = "a".repeat(32), attempt = "b".repeat(32);
@@ -82,4 +87,36 @@ test("a reportless task exposes only bounded scheduler failure evidence", async 
   const invalid = await inspect({ task_last_result: "private text", task_last_run_utc: "private text" });
   assert.equal(invalid.task_last_result, null);
   assert.equal(invalid.task_last_run_utc, null);
+});
+
+test("runtime evidence rejects arbitrary log text and cannot attest a stopped GPU", () => {
+  const value = normalizeRuntimeEvidence({ state: "observed", state_record: "absent", host_log: "observed", host_log_bytes: 12,
+    host_log_at: "2026-11-22T15:53:11Z", findings: ["strata_module_missing", "secret_token", "strata_module_missing"], port_listening: false,
+    raw_log: "private", runtime_stopped_verified: true });
+  assert.deepEqual(value.findings, ["strata_module_missing"]);
+  assert.equal(value.runtime_stopped_verified, false);
+  assert.ok(!JSON.stringify(value).includes("secret_token") && !JSON.stringify(value).includes("private"));
+  assert.doesNotMatch(runtimeEvidencePowerShell, /\b(?:Start-Process|Stop-Process|Start-ScheduledTask|Remove-Item|Invoke-WebRequest|Set-Item)\b/i);
+});
+
+test("native PowerShell reads only fixed bounded log signatures and state-file metadata", { skip: process.platform !== "win32" }, async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "ktk-runtime-evidence-"));
+  try {
+    const runtime = path.join(dir, "Strata", "runtime");await mkdir(runtime, { recursive: true });
+    await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.json"), "SECRET_STATE_MUST_NOT_BE_READ_OR_RETURNED");
+    await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.host.log"), "PRIVATE_API_KEY_DO_NOT_EXPOSE\nModuleNotFoundError: No module named 'strata_control.runtime'\n");
+    await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.server.log"), "PRIVATE_PROMPT_DO_NOT_EXPOSE\nDLL load failed (0xC0000135)\n");
+    const script = runtimeEvidencePowerShell + "\nRead-KTKRuntimeEvidence '" + dir.replaceAll("'", "''") + "' | ConvertTo-Json -Depth 5 -Compress";
+    const ps = path.win32.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const result = await promisify(execFile)(ps, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true });
+    const raw = JSON.parse(result.stdout.trim());
+    assert.equal(raw.state, "observed");assert.equal(raw.state_record, "present", "state credentials must never be parsed");
+    assert.ok(raw.findings.includes("strata_module_missing"));
+    assert.ok(raw.findings.includes("windows_dll_missing"));assert.equal(raw.server_log, "observed");
+    assert.ok(!result.stdout.includes("PRIVATE_API_KEY") && !result.stdout.includes("SECRET_STATE") && !result.stdout.includes("PRIVATE_PROMPT"));
+    const safe = normalizeRuntimeEvidence(raw);assert.equal(safe.runtime_stopped_verified, false);
+  } finally {
+    assert.ok(path.resolve(dir).startsWith(path.resolve(tmpdir()) + path.sep) && /^ktk-runtime-evidence-/.test(path.basename(dir)));
+    await rm(dir, { recursive: true, force: true });
+  }
 });

@@ -8,6 +8,87 @@ import { inspectKtkUserTask } from "./local-ai-remote.mjs";
 const invoke = promisify(execFile);
 const fail = code => { throw Object.assign(new Error(code), { code }); };
 const ID = /^[a-f0-9]{32}$/;
+
+// Fixed original-user Strata paths. No raw log lines, configuration, API keys,
+// state-file credentials, arbitrary paths, process controls or model commands.
+export const runtimeEvidencePowerShell = String.raw`
+function Read-KTKRuntimeEvidence([string]$LocalRoot) {
+  $out=@{state='unknown';state_record='unknown';host_log='unknown';host_log_bytes=$null;host_log_at=$null;server_log='unknown';server_log_bytes=$null;server_log_at=$null;findings=@();port_listening=$null}
+  try {
+    $base=Join-Path $LocalRoot 'Strata';$dir=Join-Path $base 'runtime'
+    foreach($folder in @($LocalRoot,$base,$dir)) {
+      if(-not(Test-Path -LiteralPath $folder)){ throw 'runtime_absent' }
+      $item=Get-Item -LiteralPath $folder -Force -ErrorAction Stop
+      if(-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'untrusted'}
+    }
+    $out.state='observed'
+    $state=Join-Path $dir 'ktk-sc117-iq3xxs.json'
+    $out.state_record='absent'
+    if(Test-Path -LiteralPath $state){
+      $item=Get-Item -LiteralPath $state -Force -ErrorAction Stop
+      if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $item.Length -gt 16384){throw 'untrusted'}
+      $out.state_record='present'
+      # Deliberately do not open this file: it contains runtime credentials.
+    }
+    foreach($kind in @('host','server')) {
+    $log=Join-Path $dir ('ktk-sc117-iq3xxs.'+$kind+'.log');$out[$kind+'_log']='absent'
+    if(Test-Path -LiteralPath $log){
+      $item=Get-Item -LiteralPath $log -Force -ErrorAction Stop
+      if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'untrusted'}
+      $out[$kind+'_log']='observed';$out[$kind+'_log_bytes']=[long]$item.Length;$out[$kind+'_log_at']=$item.LastWriteTimeUtc.ToString('o')
+      $stream=[IO.File]::Open($log,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+      try {
+        $count=[int][Math]::Min(65536,$stream.Length);$tail=''
+        if($count -gt 0){$buffer=New-Object byte[] $count
+          $null=$stream.Seek(-$count,[IO.SeekOrigin]::End);$read=$stream.Read($buffer,0,$count)
+          $tail=[Text.Encoding]::UTF8.GetString($buffer,0,$read)}
+      } finally {$stream.Dispose()}
+      $patterns=@{
+        strata_module_missing='No module named [''\"]strata_control(?:[.]runtime)?[''\"]'
+        python_dependency_missing='ModuleNotFoundError|No module named'
+        python_import_failed='ImportError|cannot import name'
+        python_traceback='Traceback [(]most recent call last[)]'
+        required_file_missing='FileNotFoundError|WinError 2[^0-9]'
+        access_denied='PermissionError|Access is denied|WinError 5[^0-9]'
+        windows_dll_missing='0xC0000135|3221225781|-1073741515|WinError 126[^0-9]|DLL load failed'
+        windows_dll_entry_missing='0xC0000139|3221225785|-1073741511'
+        windows_bad_image='0xC000007B|3221225595|-1073741701'
+        windows_access_violation='0xC0000005|3221225477|-1073741819'
+        cpu_instruction_unsupported='0xC000001D|3221225501|-1073741795|Illegal instruction'
+        cuda_out_of_memory='CUDA_ERROR_OUT_OF_MEMORY|cudaErrorMemoryAllocation|out of memory'
+        cuda_driver_incompatible='CUDA driver version is insufficient|unsupported display driver|cudaErrorInsufficientDriver'
+        port_in_use='address already in use|port .* (?:in use|busy)'
+        cli_arguments_rejected='unrecognized arguments|the following arguments are required'
+        parent_exit_cleanup='is gone: stopping the server and leaving'
+      }
+      $out.findings=@(@($out.findings)+@($patterns.Keys | Where-Object {[regex]::IsMatch($tail,$patterns[$_],[Text.RegularExpressions.RegexOptions]::IgnoreCase,[TimeSpan]::FromMilliseconds(100))}) | Sort-Object -Unique)
+      $tail=$null
+    }
+    }
+  } catch { $out.state=$(if($_.Exception.Message -ceq 'runtime_absent'){'absent'}else{'unavailable'});$out.findings=@() }
+  $tcp=[Net.Sockets.TcpClient]::new()
+  try { $pending=$tcp.ConnectAsync('127.0.0.1',18764);if($pending.Wait(750)){$out.port_listening=$tcp.Connected} }
+  catch { $out.port_listening=$false }
+  finally { $tcp.Dispose() }
+  return $out
+}`;
+
+const EVIDENCE_FINDINGS = new Set(["strata_module_missing", "python_dependency_missing", "python_import_failed", "python_traceback",
+  "required_file_missing", "access_denied", "windows_dll_missing", "windows_dll_entry_missing", "windows_bad_image", "windows_access_violation", "cpu_instruction_unsupported", "cuda_out_of_memory", "cuda_driver_incompatible", "port_in_use",
+  "cli_arguments_rejected", "parent_exit_cleanup"]);
+export function normalizeRuntimeEvidence(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const state = item => ["unknown", "observed", "absent", "present", "unavailable"].includes(item) ? item : "unknown";
+  return { state: state(value.state), state_record: state(value.state_record), host_log: state(value.host_log),
+    host_log_bytes: Number.isSafeInteger(value.host_log_bytes) && value.host_log_bytes >= 0 ? value.host_log_bytes : null,
+    host_log_at: typeof value.host_log_at === "string" && /^\d{4}-\d{2}-\d{2}T[0-9:.]+Z$/.test(value.host_log_at) && Number.isFinite(Date.parse(value.host_log_at)) ? value.host_log_at : null,
+    server_log: state(value.server_log),
+    server_log_bytes: Number.isSafeInteger(value.server_log_bytes) && value.server_log_bytes >= 0 ? value.server_log_bytes : null,
+    server_log_at: typeof value.server_log_at === "string" && /^\d{4}-\d{2}-\d{2}T[0-9:.]+Z$/.test(value.server_log_at) && Number.isFinite(Date.parse(value.server_log_at)) ? value.server_log_at : null,
+    findings: Array.isArray(value.findings) ? [...new Set(value.findings.filter(x => EVIDENCE_FINDINGS.has(x)))].slice(0, 16) : [],
+    port_listening: typeof value.port_listening === "boolean" ? value.port_listening : null,
+    runtime_stopped_verified: false, note: "Fixed log signatures and file/port observations only; no state credentials or raw logs read out." };
+}
 export function validateAcceptanceConfirmation(args) {
   if (!args || Array.isArray(args) || Object.keys(args).sort().join() !== "confirmation,plan_id" ||
       !ID.test(args.plan_id ?? "") || args.confirmation !== `CONFIRM KTK CUDA ACCEPTANCE ${args.plan_id}`) fail("acceptance_owner_confirmation_required");
@@ -83,6 +164,7 @@ export async function queueKtkAcceptanceJob(job, { dataRoot, invokeCommand = inv
 
 export async function inspectKtkAcceptanceTask({ invokeCommand = invoke } = {}) {
   const script = `$ErrorActionPreference='Stop';
+    ${runtimeEvidencePowerShell}
     $u=Get-ScheduledTask -TaskName 'KTKQwenUserUpdater' -TaskPath '\\' -ErrorAction Stop;
     $t=Get-ScheduledTask -TaskName 'KTKQwenCUDAAcceptance' -TaskPath '\\' -ErrorAction Stop;
     if (@($u.Actions).Count -ne 1 -or @($t.Actions).Count -ne 1 -or @($t.Triggers | Where-Object { $null -ne $_ }).Count -ne 0 -or
@@ -104,7 +186,7 @@ export async function inspectKtkAcceptanceTask({ invokeCommand = invoke } = {}) 
     if ($owner.schema -ne 1 -or [string]$owner.sid -cne $sid) { throw 'acceptance_owner_untrusted' };
     $info=Get-ScheduledTaskInfo -TaskName 'KTKQwenCUDAAcceptance' -TaskPath '\\' -ErrorAction Stop;
     $lastRun=$null;if ($info.LastRunTime.Year -gt 2000) { $lastRun=$info.LastRunTime.ToUniversalTime().ToString('o') };
-    $out=@{task_trusted=$true;task_state=[string]$t.State;task_last_result=[long]$info.LastTaskResult;task_last_run_utc=$lastRun;report=$null};
+    $out=@{task_trusted=$true;task_state=[string]$t.State;task_last_result=[long]$info.LastTaskResult;task_last_run_utc=$lastRun;report=$null;runtime_diagnostic=(Read-KTKRuntimeEvidence $local)};
     $file=Join-Path $reports 'cuda-acceptance.json';
     if (Test-Path -LiteralPath $file) {
       $item=Get-Item -LiteralPath $file -Force -ErrorAction Stop;
@@ -123,6 +205,7 @@ export async function inspectKtkAcceptanceTask({ invokeCommand = invoke } = {}) 
     const base = { task_trusted: true, task_state: raw.task_state, status: "not_reported",
       task_last_result: Number.isSafeInteger(raw.task_last_result) && raw.task_last_result >= 0 && raw.task_last_result <= 0xffffffff ? raw.task_last_result : null,
       task_last_run_utc: typeof raw.task_last_run_utc === "string" && /^\d{4}-\d{2}-\d{2}T[0-9:.]+Z$/.test(raw.task_last_run_utc) && Number.isFinite(Date.parse(raw.task_last_run_utc)) ? raw.task_last_run_utc : null,
+      runtime_diagnostic: normalizeRuntimeEvidence(raw.runtime_diagnostic),
       independent_verification: false, report_source: "original_user_acceptance_task" };
     const r = raw.report;
     if (!r) return base;
