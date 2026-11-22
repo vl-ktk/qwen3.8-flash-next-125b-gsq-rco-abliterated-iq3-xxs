@@ -101,6 +101,27 @@ test("original-user diagnostics allow only status, serve plan and component veri
   assert.ok(!JSON.stringify(result).includes("PRIVATE_KEY"));
 });
 
+test("component integrity finding requires explicit failure, not a successful integrity report", async () => {
+  const run = failure => readOriginalUserRuntimeDiagnostics({ localAppData: "C:\\Users\\Owner\\AppData\\Local",
+    prepare: async () => ({ python: "C:\\fixed\\python.exe", entry: "C:\\fixed\\strata.py", strataRoot: "C:\\fixed" }),
+    invokeCommand: async (_exe, args) => {
+      if (args[0] === "-NoProfile") return { stdout: JSON.stringify({ state: "absent" }) };
+      if (args[1] === "components") {
+        if (failure) throw Object.assign(new Error("PRIVATE_EXCLUDED"), { code: 3,
+          stdout: JSON.stringify({ schema_version: 1, ok: false, error: { message: "integrity verification failed PRIVATE_EXCLUDED" } }) });
+        return { stdout: JSON.stringify({ schema_version: 1, ok: true, message: "integrity verification completed successfully" }) };
+      }
+      return { stdout: JSON.stringify({ schema_version: 1, ok: true, state: "stopped" }) };
+    } });
+  const good = await run(false);
+  assert.equal(good.commands[2].ok, true);
+  assert.deepEqual(good.commands[2].findings, []);
+  const bad = await run(true);
+  assert.equal(bad.commands[2].ok, false);
+  assert.deepEqual(bad.commands[2].findings, ["component_integrity_failed"]);
+  assert.ok(!JSON.stringify(bad).includes("PRIVATE_EXCLUDED"));
+});
+
 test("diagnostic dispatch queues a no-inference action without manufacturing CUDA approval", async () => {
   const jobs = [];
   const controller = createAcceptanceController({ newId: () => attempt,
@@ -150,7 +171,7 @@ test("native PowerShell reads only fixed bounded log signatures and state-file m
     const runtime = path.join(dir, "Strata", "runtime");await mkdir(runtime, { recursive: true });
     await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.json"), "SECRET_STATE_MUST_NOT_BE_READ_OR_RETURNED");
     await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.host.log"), "PRIVATE_API_KEY_DO_NOT_EXPOSE\nModuleNotFoundError: No module named 'strata_control.runtime'\n");
-    await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.server.log"), "PRIVATE_PROMPT_DO_NOT_EXPOSE\nDLL load failed (0xC0000135)\n");
+    await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.server.log"), "PRIVATE_PROMPT_DO_NOT_EXPOSE\nDLL load failed (0xC0000135)\nTraceback (most recent call last):\nTypeError: PRIVATE_EXCEPTION_TEXT\n");
     const script = runtimeEvidencePowerShell + "\nRead-KTKRuntimeEvidence '" + dir.replaceAll("'", "''") + "' | ConvertTo-Json -Depth 5 -Compress";
     const ps = path.win32.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
     const result = await promisify(execFile)(ps, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true });
@@ -158,7 +179,9 @@ test("native PowerShell reads only fixed bounded log signatures and state-file m
     assert.equal(raw.state, "observed");assert.equal(raw.state_record, "present", "state credentials must never be parsed");
     assert.ok(raw.findings.includes("strata_module_missing"));
     assert.ok(raw.findings.includes("windows_dll_missing"));assert.equal(raw.server_log, "observed");
-    assert.ok(!result.stdout.includes("PRIVATE_API_KEY") && !result.stdout.includes("SECRET_STATE") && !result.stdout.includes("PRIVATE_PROMPT"));
+    assert.ok(raw.findings.includes("python_type_error"));
+    assert.ok(raw.findings.includes("python_traceback"));
+    assert.ok(!result.stdout.includes("PRIVATE_API_KEY") && !result.stdout.includes("SECRET_STATE") && !result.stdout.includes("PRIVATE_PROMPT") && !result.stdout.includes("PRIVATE_EXCEPTION_TEXT"));
     const safe = normalizeRuntimeEvidence(raw);assert.equal(safe.runtime_stopped_verified, false);
   } finally {
     assert.ok(path.resolve(dir).startsWith(path.resolve(tmpdir()) + path.sep) && /^ktk-runtime-evidence-/.test(path.basename(dir)));
