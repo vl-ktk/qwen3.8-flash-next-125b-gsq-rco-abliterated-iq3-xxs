@@ -147,27 +147,47 @@ export async function inspectKtkUserTask({ invokeCommand = invoke,
         break;
       };
     } catch { $result.task_events='unavailable' };
-    $reportPath=Join-Path (Split-Path $root -Parent) 'LocalAI\status.json';
+    $reportPath=Join-Path (Split-Path $root -Parent) 'LocalAI\\status.json';
     if (Test-Path -LiteralPath $reportPath -PathType Leaf) {
       $f=Get-Item -LiteralPath $reportPath -Force;
       if (($f.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $f.Length -gt 4096) { throw 'local_ai_status_untrusted' };
       $report=Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json;
-      if ($report.schema -ne 1 -or $report.source -cne 'KTK_user_local_ai_job' -or $report.status -notin @('running','completed','failed')) { throw 'local_ai_status_untrusted' };
-      $result.installation_status=[string]$report.status;
-      $result.phase=[string]$report.phase;
-      if ($report.code) { $result.code=[string]$report.code };
-      if ($null -ne $report.bytes_done) { $result.bytes_done=[long]$report.bytes_done };
-      if ($null -ne $report.bytes_total) { $result.bytes_total=[long]$report.bytes_total };
-      if ($null -ne $report.file_index) { $result.file_index=[int]$report.file_index };
-      if ($null -ne $report.files_total) { $result.files_total=[int]$report.files_total };
-      $resultPath=Join-Path (Split-Path $root -Parent) 'LocalAI\result.json';
-      if (Test-Path -LiteralPath $resultPath -PathType Leaf) {
-        $rf=Get-Item -LiteralPath $resultPath -Force;
-        if (($rf.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $rf.Length -gt 4096) { throw 'local_ai_result_untrusted' };
-        $completed=Get-Content -LiteralPath $resultPath -Raw | ConvertFrom-Json;
-        if ($completed.source -cne 'KTK_user_local_ai_job') { throw 'local_ai_result_untrusted' };
-        if ($completed.attempt -ceq $report.attempt -and $completed.status -eq 'files_prepared_no_inference') { $result.file_sha256_verified_during_this_attempt=[bool]$completed.model_hashes_verified_now };
-      };
+      if ($report.schema -ne 1) { throw 'local_ai_status_untrusted' };
+      $resultPath=Join-Path (Split-Path $root -Parent) 'LocalAI\\result.json';
+      if ($report.source -ceq 'KTK_user_local_ai_job') {
+        if ($report.status -notin @('running','completed','failed')) { throw 'local_ai_status_untrusted' };
+        $result.installation_status=[string]$report.status;
+        $result.phase=[string]$report.phase;
+        if ($report.code) { $result.code=[string]$report.code };
+        if ($null -ne $report.bytes_done) { $result.bytes_done=[long]$report.bytes_done };
+        if ($null -ne $report.bytes_total) { $result.bytes_total=[long]$report.bytes_total };
+        if ($null -ne $report.file_index) { $result.file_index=[int]$report.file_index };
+        if ($null -ne $report.files_total) { $result.files_total=[int]$report.files_total };
+        if (Test-Path -LiteralPath $resultPath -PathType Leaf) {
+          $rf=Get-Item -LiteralPath $resultPath -Force;
+          if (($rf.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $rf.Length -gt 4096) { throw 'local_ai_result_untrusted' };
+          $completed=Get-Content -LiteralPath $resultPath -Raw | ConvertFrom-Json;
+          if ($completed.source -cne 'KTK_user_local_ai_job') { throw 'local_ai_result_untrusted' };
+          if ($completed.attempt -ceq $report.attempt -and $completed.status -eq 'files_prepared_no_inference') { $result.file_sha256_verified_during_this_attempt=[bool]$completed.model_hashes_verified_now };
+        };
+      } elseif (-not $report.PSObject.Properties['source'] -and $report.status -in @('running','failed','cancelled')) {
+        # The interactive Setup GUI uses the same fixed user-owned directory,
+        # but never emits the background job's signed-off source/attempt.
+        # Its result is only unverified historical evidence, NOT installation
+        # status or proof of model load/inference. Never promote it to PASS.
+        if (Test-Path -LiteralPath $resultPath -PathType Leaf) {
+          try {
+            $rf=Get-Item -LiteralPath $resultPath -Force;
+            if (($rf.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $rf.Length -gt 4096) { throw 'local_ai_gui_result_untrusted' };
+            $completed=Get-Content -LiteralPath $resultPath -Raw | ConvertFrom-Json;
+            if ($completed.schema -ne 1 -or $completed.PSObject.Properties['source'] -or
+                $completed.status -notin @('passed','failed','cancelled')) { throw 'local_ai_gui_result_untrusted' };
+            $result.gui_last_status=[string]$completed.status;
+            $result.gui_last_code=[string]$completed.code;
+            $result.gui_last_at=[string]$completed.at;
+          } catch { $result.gui_report_unavailable=$true };
+        };
+      } else { throw 'local_ai_status_untrusted' };
     };
     [pscustomobject]$result | ConvertTo-Json -Compress`;
   try {
@@ -187,6 +207,14 @@ export async function inspectKtkUserTask({ invokeCommand = invoke,
       { bytes_done: value.bytes_done, bytes_total: value.bytes_total } : {};
     const files = [value.file_index, value.files_total].every(x => Number.isSafeInteger(x) && x > 0) && value.file_index <= value.files_total && value.files_total <= 6 ?
       { file_index: value.file_index, files_total: value.files_total } : {};
+    const guiStatus = ["passed", "failed", "cancelled"].includes(value.gui_last_status) ? value.gui_last_status : null;
+    const guiCode = typeof value.gui_last_code === "string" && /^[a-z][a-z0-9_]{2,80}$/.test(value.gui_last_code) ? value.gui_last_code : null;
+    const guiAt = typeof value.gui_last_at === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value.gui_last_at) &&
+      Number.isFinite(Date.parse(value.gui_last_at)) ? value.gui_last_at : null;
+    // User-controlled GUI reports are NEVER independent proof of a successful
+    // install, verified inference or a currently running model.
+    const guiReport = guiStatus && guiCode && guiAt ? { source: "user_gui_unverified", last_status: guiStatus,
+      last_code: guiCode, reported_at_utc: guiAt, independent_verification: false } : null;
     return { user_task_trusted: true, job_status: taskState === "Running" ? "running" : "not_running",
       task_state: taskState, task_last_result: lastResult, task_last_run_utc: lastRun,
       task_binary_present: typeof value.task_binary_present === "boolean" ? value.task_binary_present : null,
@@ -195,6 +223,7 @@ export async function inspectKtkUserTask({ invokeCommand = invoke,
       task_event_id: taskEventId, task_event_utc: taskEventAt, task_event_result: taskEventResult,
       task_events: value.task_events === "unavailable" ? "unavailable" : "unknown",
       installation_status: value.installation_status, phase, ...(code ? { code } : {}), ...progress, ...files,
+      ...(guiReport ? { gui_last_report: guiReport } : {}),
       ...(typeof value.file_sha256_verified_during_this_attempt === "boolean" ? { file_sha256_verified_during_this_attempt: value.file_sha256_verified_during_this_attempt } : {}) };
   } catch { return { user_task_trusted: false, job_status: "unknown", reason: "task_missing_untrusted_or_logged_out" }; }
 }
