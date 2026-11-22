@@ -14,6 +14,7 @@ const ID = /^[a-f0-9]{32}$/;
 export const runtimeEvidencePowerShell = String.raw`
 function Read-KTKRuntimeEvidence([string]$LocalRoot) {
   $out=@{state='unknown';state_record='unknown';host_log='unknown';host_log_bytes=$null;host_log_at=$null;host_python_exception='unknown';server_log='unknown';server_log_bytes=$null;server_log_at=$null;server_python_exception='unknown';findings=@();port_listening=$null;failure_stage=$null;failure_code=$null}
+  foreach($kind in @('host','server')){$out[$kind+'_python_frame']='unknown';$out[$kind+'_python_line']=$null}
   $evidenceStage='directories'
   try {
     $base=Join-Path $LocalRoot 'Strata';$dir=Join-Path $base 'runtime'
@@ -86,6 +87,9 @@ function Read-KTKRuntimeEvidence([string]$LocalRoot) {
           $null=$stream.Seek(-$count,[IO.SeekOrigin]::End);$read=$stream.Read($buffer,0,$count)
           $tail=[Text.Encoding]::UTF8.GetString($buffer,0,$read)}
       } finally {$stream.Dispose()}
+      # .NET multiline $ matches before LF, not before the CR in Windows
+      # CPython's CRLF stderr. Normalize only the bounded in-memory copy.
+      $tail=[regex]::Replace($tail,'\r\n?',[string][char]10)
       $patterns=@{
         strata_module_missing='No module named [''\"]strata_control(?:[.]runtime)?[''\"]'
         python_dependency_missing='ModuleNotFoundError|No module named'
@@ -119,6 +123,12 @@ function Read-KTKRuntimeEvidence([string]$LocalRoot) {
       if($trace.Count -gt 0){
         $out[$kind+'_python_exception']='unclassified'
         $last=$tail.Substring($trace[$trace.Count-1].Index)
+        # Only public pinned source identifiers and numeric lines leave here.
+        $frameNames=@{'serve[\\/]server[.]py$'='strata_server';'serve[\\/]server_parts[\\/]base[.]py$'='strata_server_base';'strata_control[\\/]runtime[.]py$'='strata_runtime';'strata_cli[\\/]cli[.]py$'='strata_cli';'[\\/]subprocess[.]py$'='python_subprocess';'ctypes[\\/]__init__[.]py$'='python_ctypes'}
+        $frames=[regex]::Matches($last,'(?m)^[ \t|]*File ["'']([^"''\r\n]{1,1024})["''], line ([1-9][0-9]{0,4})',[Text.RegularExpressions.RegexOptions]::None,[TimeSpan]::FromMilliseconds(100))
+        foreach($frame in $frames){foreach($entry in $frameNames.GetEnumerator()){
+          if([regex]::IsMatch($frame.Groups[1].Value,$entry.Key,[Text.RegularExpressions.RegexOptions]::IgnoreCase,[TimeSpan]::FromMilliseconds(100))){$out[$kind+'_python_frame']=$entry.Value;$out[$kind+'_python_line']=[int]$frame.Groups[2].Value;break}
+        }}
         $exceptionLines=[regex]::Matches($last,'(?m)^[ \t|]*(?:[A-Za-z_][A-Za-z_0-9]*[.]){0,2}([A-Za-z_][A-Za-z_0-9]*)[ \t]*(?::[^\r\n]*|)$',[Text.RegularExpressions.RegexOptions]::None,[TimeSpan]::FromMilliseconds(100))
         foreach($line in $exceptionLines){
           $candidate=$line.Groups[1].Value
@@ -168,11 +178,15 @@ export function normalizeRuntimeEvidence(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const state = item => ["unknown", "observed", "absent", "present", "unavailable"].includes(item) ? item : "unknown";
   const pythonException = value => PYTHON_EXCEPTION_CLASSES.has(value) ? value : "unknown";
+  const frame = item => ["strata_server", "strata_server_base", "strata_runtime", "strata_cli", "python_subprocess", "python_ctypes"].includes(item) ? item : "unknown";
+  const line = item => Number.isInteger(item) && item > 0 && item <= 99999 ? item : null;
   return { state: state(value.state), state_record: state(value.state_record), host_log: state(value.host_log),
     host_python_exception: pythonException(value.host_python_exception),
+    host_python_frame: frame(value.host_python_frame), host_python_line: line(value.host_python_line),
     host_log_bytes: Number.isSafeInteger(value.host_log_bytes) && value.host_log_bytes >= 0 ? value.host_log_bytes : null,
     host_log_at: typeof value.host_log_at === "string" && /^\d{4}-\d{2}-\d{2}T[0-9:.]+Z$/.test(value.host_log_at) && Number.isFinite(Date.parse(value.host_log_at)) ? value.host_log_at : null,
     server_log: state(value.server_log), server_python_exception: pythonException(value.server_python_exception),
+    server_python_frame: frame(value.server_python_frame), server_python_line: line(value.server_python_line),
     server_log_bytes: Number.isSafeInteger(value.server_log_bytes) && value.server_log_bytes >= 0 ? value.server_log_bytes : null,
     server_log_at: typeof value.server_log_at === "string" && /^\d{4}-\d{2}-\d{2}T[0-9:.]+Z$/.test(value.server_log_at) && Number.isFinite(Date.parse(value.server_log_at)) ? value.server_log_at : null,
     failure_stage: ["directories", "state_metadata", "host_metadata", "host_read", "host_patterns", "server_metadata", "server_read", "server_patterns"].includes(value.failure_stage) ? value.failure_stage : null,
