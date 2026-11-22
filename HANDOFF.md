@@ -31,3 +31,11 @@
 ## Границы
 
 Нет Windows reboot, удаления shards, остановки игр/чужих процессов, изменения секретов/ACL или запуска модели. Подготовка релиза и успешный GitHub CI не равны живой CUDA-приёмке. Работы на ПК в этой сессии не производились.
+
+## Следующая автономная задача: диагностика Strata и актуальный чек-лист (черновик)
+
+- От `main` `221425cef9a3401883d9455efd3c384b39958bb0` создана отдельная ветка `feature/strata-stage-errors-checklist-01842`. Это **код-кандидат, не релиз и не изменение на Windows/Cloudflare**. Ветка не затрагивает чужой PR #88 и независима от нашего чернового PR #104 (read-only GUI report).
+- В `src/windows/strata-installer.mjs` четыре subprocess теперь возвращают раздельные ограниченные коды: `strata_terminal_install_failed`, `strata_version_query_failed`, `strata_cuda_engine_update_failed`, `strata_engine_inventory_query_failed`. Ранее любой из них возвращал `strata_command_failed`, что не позволяло локализовать этап. Vendor stderr, пути, environment и токены не возвращаются; существующие проверки подписи, SHA-256, GPU engine inventory, владельца установки и cleanup сохранены.
+- В `src/windows/strata-installer.test.mjs` добавлены негативные тесты для каждого этапа: брошенное исключение и ненулевой exit code, проверка отсутствия утечки приватного вывода и удаления только новой KTK-папки. В `docs/QWEN_AFTER_INSTALL_CHECKLIST.md` исторический статус `.28/.29` отделён от подтверждённого `.40/.41`, описан безопасный порядок включения ПК.
+- Локальная проверка кандидатной ветки: `npm test` **265/265 PASS**, `npm run check` PASS, `npm run build` — Wrangler `--dry-run` PASS (без публикации), `git diff --check` PASS. Добавлен сквозной mock-тест сохранения новых кодов в user job status/result без вывода vendor stderr. Живую Windows/GPU/Strata проверить невозможно, пока ПК выключен.
+- Выпущенная Windows KTK по-прежнему `0.18.41` в GitHub (на ПК последняя подтверждённая `.40`), Worker v41; откаты выше. Перед слиянием ревью, повторный Windows CI, сверка актуального `main` и решение владельца о новом релизе. После включения ПК сначала установить `.41`, затем тестировать пользовательский `repair`; **новые коды не могут объяснить старый `strata_command_failed` задним числом**.
