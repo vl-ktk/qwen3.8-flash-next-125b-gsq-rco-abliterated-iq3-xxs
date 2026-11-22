@@ -106,6 +106,51 @@ test("task status reports unavailable Windows metadata as bounded codes only", a
   assert.equal(result.task_entry_present, false);
 });
 
+test("interactive GUI result is read-only unverified history, never promoted to installed", async () => {
+  let observedScript;
+  const result = await inspectKtkUserTask({ invokeCommand: async (_exe, args) => {
+    observedScript = args[3];
+    return { stdout: JSON.stringify({ ...ready(), job_status: "Ready", gui_last_status: "passed",
+      gui_last_code: "localai_installed_tested", gui_last_at: "2026-11-21T21:34:31.000Z" }) };
+  } });
+  assert.equal(result.user_task_trusted, true);
+  assert.equal(result.installation_status, "not_started");
+  assert.equal(result.model_loaded, undefined);
+  assert.deepEqual(result.gui_last_report, { source: "user_gui_unverified", last_status: "passed",
+    last_code: "localai_installed_tested", reported_at_utc: "2026-11-21T21:34:31.000Z",
+    independent_verification: false });
+  assert.match(observedScript, /LocalAI\\result\.json/);
+  assert.ok(observedScript.includes("'LocalAI\\status.json'"));
+  assert.ok(observedScript.includes("'LocalAI\\result.json'"));
+  assert.ok(!observedScript.includes("'LocalAIstatus.json'"));
+  assert.match(observedScript, /FileAttributes\]::ReparsePoint/);
+  assert.match(observedScript, /-gt 4096/);
+  assert.match(observedScript, /report\.source -ceq 'KTK_user_local_ai_job'/);
+  assert.match(observedScript, /completed\.PSObject\.Properties\['source'\]/);
+});
+
+test("malformed GUI output cannot impersonate success, leak a path or alter job status", async () => {
+  for (const gui of [
+    { gui_last_status: "passed", gui_last_code: "C:\\Users\\Secret", gui_last_at: "2026-11-21T21:34:31.000Z" },
+    { gui_last_status: "passed", gui_last_code: "localai_installed_tested", gui_last_at: "yesterday" },
+    { gui_last_status: "successful", gui_last_code: "localai_installed_tested", gui_last_at: "2026-11-21T21:34:31.000Z" },
+    { gui_last_status: "passed", gui_last_code: "localai_installed_tested", gui_last_at: "2026-99-99T21:34:31Z" },
+  ]) {
+    const result = await inspectKtkUserTask({ invokeCommand: async () => ({ stdout: JSON.stringify({
+      ...ready(), ...gui,
+    }) }) });
+    assert.equal(result.user_task_trusted, true);
+    assert.equal(result.installation_status, "not_started");
+    assert.equal(result.gui_last_report, undefined);
+  }
+  const failed = await inspectKtkUserTask({ invokeCommand: async () => ({ stdout: JSON.stringify({
+    ...ready(), gui_last_status: "failed", gui_last_code: "strata_command_failed",
+    gui_last_at: "2026-11-21T21:34:31Z",
+  }) }) });
+  assert.equal(failed.gui_last_report?.last_status, "failed");
+  assert.equal(failed.gui_last_report?.independent_verification, false);
+});
+
 test("SYSTEM queues only a validated fixed user task job in pre-existing protected folder", async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "ktk-local-ai-queue-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

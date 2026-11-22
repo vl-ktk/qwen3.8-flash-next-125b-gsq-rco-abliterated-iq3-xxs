@@ -31,3 +31,9 @@
 ## Границы
 
 Нет Windows reboot, удаления shards, остановки игр/чужих процессов, изменения секретов/ACL или запуска модели. Подготовка релиза и успешный GitHub CI не равны живой CUDA-приёмке. Работы на ПК в этой сессии не производились.
+
+## Незавершённая автономная работа — отдельная ветка
+
+- Ветка `feature/gui-install-report-readonly-01842`, исходник от `main` `221425cef9a3401883d9455efd3c384b39958bb0`, **не опубликована на Windows/Cloudflare**. Исправлен JS→PowerShell путь `LocalAI\status.json` (одиночный `\` ранее превращал его в `LocalAIstatus.json`) и добавлено строго read-only чтение последнего пользовательского GUI `result.json` как `gui_last_report` с `independent_verification:false`; значение `installation_status` и состояния модели этим не подменяются.
+- Проверки ветки: Node 24.22.3, `npm ci`, `npm run check` PASS, `npm test` **265/265 PASS**, `npm run build` Worker dry-run PASS, `git diff --check` PASS. Остаётся Windows CI PowerShell/Setup и реальная проверка на ПК; до неё нельзя утверждать, что Windows-ошибка исправлена в установленной версии.
+- Не менять/сливать открытый чужой WIP PR #88 (ручной lifecycle). Кодовую ветку можно ревьюить отдельно; не вливать без новой версии/Windows CI/проверки актуального main и отдельного решения о выкладке. Cloudflare по-прежнему v41, PC последняя подтверждённая 0.18.40 и выключен. Откат Worker v40 указан выше.
