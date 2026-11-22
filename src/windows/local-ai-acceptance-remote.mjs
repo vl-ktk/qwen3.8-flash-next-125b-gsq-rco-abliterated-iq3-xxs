@@ -130,9 +130,19 @@ export async function inspectKtkAcceptanceTask({ invokeCommand = invoke } = {}) 
     if (r.status === "failed") return { ...value, code: /^(?:sc117|acceptance)_[a-z0-9_]{1,80}$/.test(r.code ?? "") ? r.code : "acceptance_failed", runtime_state: "unknown" };
     if (r.status !== "passed") return value;
     if (r.inference_verified !== true || r.backend !== "cuda" || r.runtime_state !== "stopped" || r.assets_sha256_verified !== 6 ||
+        r.cuda_engine?.version !== "0.1.63" || !["cuda12", "cuda13"].includes(r.cuda_engine.variant) ||
         !Array.isArray(r.manual_cycles) || r.manual_cycles.length !== 2 || r.manual_cycles.some((c, i) =>
           c.cycle !== i + 1 || c.runtime_state !== "stopped" || typeof c.response !== "string" || !c.response.trim() || c.response.length > 256)) fail("acceptance_report_untrusted");
+    const telemetry = raw => {
+      if (!raw || typeof raw !== "object") return null;
+      const finite = value => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+      return { engine_version: typeof raw.engine_version === "string" && /^[0-9.]{1,24}$/.test(raw.engine_version) ? raw.engine_version : null,
+        gpu_name: typeof raw.gpu_name === "string" ? raw.gpu_name.slice(0, 96) : null,
+        gpu_used_mib: finite(raw.gpu_used_mib), gpu_total_mib: finite(raw.gpu_total_mib), ram_used_gib: finite(raw.ram_used_gib) };
+    };
     return { ...value, inference_verified: true, backend: "cuda", runtime_state_at_report: "stopped",
-      assets_sha256_verified: 6, manual_cycles: r.manual_cycles.map(c => ({ cycle: c.cycle, response: c.response, runtime_state: "stopped" })) };
+      cuda_engine: { version: "0.1.63", variant: r.cuda_engine.variant }, assets_sha256_verified: 6,
+      manual_cycles: r.manual_cycles.map(c => ({ cycle: c.cycle, response: c.response, runtime_state: "stopped",
+        ...(c.runtime_observation ? { runtime_observation: telemetry(c.runtime_observation) } : {}) })) };
   } catch { return { task_trusted: false, task_state: "unknown", status: "unknown", independent_verification: false }; }
 }

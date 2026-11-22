@@ -179,7 +179,20 @@ export function createSc117StrataEngine({ platform = process.platform, arch = pr
       if (!response.ok) fail("sc117_lifecycle_generation_failed");
       const answer = (await response.json())?.choices?.[0]?.message?.content;
       if (typeof answer !== "string" || !answer.trim()) fail("sc117_lifecycle_generation_empty");
-      return { text: answer };
+      let observation;
+      try {
+        const status = await fetchImpl(`${ORIGIN}/v1/status`, { headers: { Authorization: `Bearer ${handle.context.env.STRATA_API_KEY}` },
+          redirect: "error", signal: AbortSignal.timeout(10000) });
+        if (status.ok) {
+          const info = await status.json();
+          const finite = value => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+          observation = { engine_version: typeof info.engine === "string" && /^[0-9.]{1,24}$/.test(info.engine) ? info.engine : null,
+            gpu_name: typeof info.machine?.gpu?.name === "string" ? info.machine.gpu.name.slice(0, 96) : null,
+            gpu_used_mib: finite(info.machine?.gpu?.used_mib), gpu_total_mib: finite(info.machine?.gpu?.total_mib),
+            ram_used_gib: finite(info.machine?.ram?.used_gib) };
+        }
+      } catch { /* Missing telemetry does not invalidate an actual answer. */ }
+      return { text: answer, ...(observation ? { runtime_observation: observation } : {}) };
     },
     async stop(handle) {
       // The upstream runtime checks both identifiers; an unrelated process

@@ -11,7 +11,7 @@ function fixture(overrides = {}) {
     verifyDirectories: async () => calls.push("directories"), acquireLock: async () => { calls.push("lock"); return async () => calls.push("unlock"); },
     consume: async () => calls.push("consume"), report: async value => reports.push(value),
     run: async ({ approved }) => { assert.equal(approved, true); calls.push("gpu"); return { status: "passed", inference_verified: true,
-      backend: "cuda", assets_sha256_verified: 6, runtime_state: "stopped", manual_cycles: [1, 2].map(cycle => ({ cycle, response: "answer", runtime_state: "stopped" })) }; },
+      backend: "cuda", assets_sha256_verified: 6, cuda_engine: { version: "0.1.63", variant: "cuda13" }, runtime_state: "stopped", manual_cycles: [1, 2].map(cycle => ({ cycle, response: "answer", runtime_state: "stopped" })) }; },
     ...overrides };
   return { options, calls, reports };
 }

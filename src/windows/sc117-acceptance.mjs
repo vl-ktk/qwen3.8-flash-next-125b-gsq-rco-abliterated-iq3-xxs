@@ -2,8 +2,10 @@ import { createSc117ManualLifecycle, createSc117StrataEngine } from "./sc117-lif
 import { testSc117Inference } from "./sc117-inference.mjs";
 import { startLocalChat } from "./local-chat.mjs";
 import { lstat } from "node:fs/promises";
-import { findSc117ReadyRoot, validateSc117InferenceReady } from "./sc117-inference.mjs";
-import { strataInstallRoot } from "./strata-installer.mjs";
+import { findSc117ReadyRoot, validateSc117InferenceReady, strataCommand, sc117PythonEnvironment } from "./sc117-inference.mjs";
+import { strataInstallRoot, verifyStrataEngineInventory } from "./strata-installer.mjs";
+import { randomBytes } from "node:crypto";
+import path from "node:path";
 import { hashSc117File, sc117AssetLocation } from "./sc117-model.mjs";
 import lock from "./sc117-model.lock.json" with { type: "json" };
 
@@ -11,14 +13,18 @@ const fail = code => { throw Object.assign(new Error(code), { code }); };
 
 export async function verifyAcceptanceFiles() {
   const modelRoot = await findSc117ReadyRoot();
-  await validateSc117InferenceReady({ modelRoot, strataRoot: strataInstallRoot() });
+  const prepared = await validateSc117InferenceReady({ modelRoot, strataRoot: strataInstallRoot() });
+  const inventory = await strataCommand({ ...prepared, cwd: path.dirname(prepared.entry),
+    env: sc117PythonEnvironment(prepared.strataRoot, randomBytes(32).toString("hex")),
+    args: ["components", "engines", "--output", "json"] });
+  const engine = verifyStrataEngineInventory(JSON.stringify(inventory));
   for (const asset of lock.files) {
     const file = sc117AssetLocation(modelRoot, asset);
     const meta = await lstat(file);
     if (!meta.isFile() || meta.isSymbolicLink() || meta.size !== asset.bytes ||
         await hashSc117File(file) !== asset.sha256) fail("acceptance_model_hash_mismatch");
   }
-  return { files: lock.files.length };
+  return { files: lock.files.length, engine };
 }
 
 // Called only by a separate, explicitly owner-approved acceptance task.
@@ -28,7 +34,10 @@ export async function runSc117ManualAcceptance({ approved = false,
   verifyFiles = verifyAcceptanceFiles, fetchImpl = fetch, onStage = null } = {}) {
   if (approved !== true) fail("acceptance_owner_approval_required");
   if (onStage) await onStage("rehashing_six_pinned_assets");
-  if ((await verifyFiles())?.files !== 6) fail("acceptance_model_hashes_unverified");
+  const verified = await verifyFiles();
+  if (verified?.files !== 6) fail("acceptance_model_hashes_unverified");
+  if (verified.engine?.backend !== "cuda" || verified.engine.version !== "0.1.63" ||
+      !["cuda12", "cuda13"].includes(verified.engine.variant)) fail("acceptance_cuda_engine_unverified");
   if (onStage) await onStage("initial_cuda_test");
   const first = await firstInference({ approved: true });
   if (first?.status !== "inference_verified_and_stopped" || first.inference_tested !== true || !first.response_received) {
@@ -63,7 +72,8 @@ export async function runSc117ManualAcceptance({ approved = false,
       if (typeof result.text !== "string" || !result.text.trim()) fail("acceptance_manual_response_empty");
       if (onStage) await onStage("manual_unload_" + cycle);
       if ((await request("unload")).state !== "unloaded") fail("acceptance_manual_unload_unverified");
-      cycles.push({ cycle, response: result.text.trim().slice(0, 512), runtime_state: "stopped" });
+      cycles.push({ cycle, response: result.text.trim().slice(0, 512), runtime_state: "stopped",
+        ...(result.runtime_observation ? { runtime_observation: result.runtime_observation } : {}) });
     }
   } catch (error) { failure = error; }
   finally {
@@ -75,6 +85,6 @@ export async function runSc117ManualAcceptance({ approved = false,
   }
   if (failure) throw failure;
   return { status: "passed", inference_verified: true, backend: "cuda", runtime_state: "stopped",
-    assets_sha256_verified: 6, manual_cycles: cycles,
+    assets_sha256_verified: 6, cuda_engine: { version: verified.engine.version, variant: verified.engine.variant }, manual_cycles: cycles,
     note: "Real local panel HTTP actions; browser rendering is tested separately." };
 }

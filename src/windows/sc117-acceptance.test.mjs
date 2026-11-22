@@ -4,7 +4,7 @@ import { runSc117ManualAcceptance } from "./sc117-acceptance.mjs";
 import { startLocalChat } from "./local-chat.mjs";
 
 const initial = async () => ({ status: "inference_verified_and_stopped", inference_tested: true, response_received: true });
-const files = async () => ({ files: 6 });
+const files = async () => ({ files: 6, engine: { backend: "cuda", version: "0.1.63", variant: "cuda13" } });
 const panel = options => startLocalChat({ ...options, port: 0 });
 function fixture(failStop = false) {
   const calls = [];
@@ -32,6 +32,8 @@ test("approval and all hashes are required before the first CUDA start", async (
   const firstInference = async () => { calls++; return initial(); };
   await assert.rejects(runSc117ManualAcceptance({ firstInference }), /owner_approval_required/);
   await assert.rejects(runSc117ManualAcceptance({ approved: true, firstInference, verifyFiles: async () => ({ files: 5 }) }), /hashes_unverified/);
+  assert.equal(calls, 0);
+  await assert.rejects(runSc117ManualAcceptance({ approved: true, firstInference, verifyFiles: async () => ({ files: 6, engine: { backend: "cpu" } }) }), /cuda_engine_unverified/);
   assert.equal(calls, 0);
   await assert.rejects(runSc117ManualAcceptance({ approved: true, verifyFiles: files, firstInference: async () => ({ status: "queued" }) }), /initial_inference_unverified/);
 });

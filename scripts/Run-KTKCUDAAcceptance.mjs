@@ -75,10 +75,12 @@ export async function runAcceptanceJob({ platform = process.platform, localAppDa
     const result = await action({ approved: true,
       onStage: phase => writeReport({ status: "running", phase }) });
     if (result?.status !== "passed" || result.inference_verified !== true || result.runtime_state !== "stopped" ||
-        result.backend !== "cuda" || result.manual_cycles?.length !== 2 ||
+        result.backend !== "cuda" || result.assets_sha256_verified !== 6 || result.cuda_engine?.version !== "0.1.63" ||
+        !["cuda12", "cuda13"].includes(result.cuda_engine.variant) || result.manual_cycles?.length !== 2 ||
         result.manual_cycles.some(c => c.runtime_state !== "stopped" || typeof c.response !== "string" || !c.response.trim())) fail("acceptance_result_unverified");
     await writeReport({ ...result, phase: "verified_and_stopped",
-      manual_cycles: result.manual_cycles.map(c => ({ cycle: c.cycle, response: c.response.slice(0, 256), runtime_state: "stopped" })) });
+      manual_cycles: result.manual_cycles.map(c => ({ cycle: c.cycle, response: c.response.slice(0, 256), runtime_state: "stopped",
+        ...(c.runtime_observation ? { runtime_observation: c.runtime_observation } : {}) })) });
     return { status: "passed", attempt: job.attempt, runtime_state: "stopped" };
   } catch (error) {
     const code = /^(?:acceptance|sc117)_[a-z0-9_]{1,80}$/.test(error?.code ?? "") ? error.code : "acceptance_failed";

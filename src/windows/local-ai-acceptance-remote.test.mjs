@@ -40,7 +40,7 @@ test("missing preparation, running installer or non-ready acceptance blocks GPU 
 
 test("bounded acceptance reports require both real-answer cycles and stopped CUDA result", async () => {
   const report = { schema: 1, source: "KTK_user_cuda_acceptance", attempt, at: "2026-11-22T15:00:00.000Z",
-    status: "passed", phase: "verified_and_stopped", inference_verified: true, backend: "cuda", runtime_state: "stopped", assets_sha256_verified: 6,
+    status: "passed", phase: "verified_and_stopped", inference_verified: true, backend: "cuda", cuda_engine: { version: "0.1.63", variant: "cuda13" }, runtime_state: "stopped", assets_sha256_verified: 6,
     manual_cycles: [1, 2].map(cycle => ({ cycle, response: "answer", runtime_state: "stopped" })) };
   let script;
   const inspect = report => inspectKtkAcceptanceTask({ invokeCommand: async (_exe, args) => {
