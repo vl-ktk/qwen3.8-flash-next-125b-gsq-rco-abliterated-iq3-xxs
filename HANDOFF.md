@@ -1,5 +1,11 @@
 # HANDOFF — KTK Qwen Windows Local AI — 2026-11-22
 
+## В работе: выпускной кандидат 0.18.51 (НЕ выпущен и НЕ установлен)
+
+- База — `main` **`b29290fee9677b2b222a6c8119a25663ee9ab54d`** с классификатором traceback из PR #122: Windows CI **6/6 SUCCESS** (run 45051143069), Edge SUCCESS (45051143139). **ALEX установленная 0.18.50 и Worker v50 остаются без изменений.**
+- В отдельной ветке `codex/sc117-runtime-diagnostic-release-01851` подготовлен только новый version bump: `windows-package.lock.json=0.18.51`, тестовый Setup.exe unsigned, Windows candidate workflow, no-inference user-runner sync/acceptance code и собственная одноразовая задача обновления Updater `KTKQwenUpdaterUpgradeOnce051`. Сохранены прежние версии в списках совместимости. Это **не** разрешение на production merge/release/установку, на GPU или Windows reboot.
+- Кандидат: локально **`npm test` 303 PASS / 2 SKIP / 0 FAIL**, `npm run check`, `npm run check:local-ai`, Wrangler `--dry-run` PASS. `git diff --check` PASS. Следующее: **нативная Windows CI** кандидата, проверка его ZIP/manifest/SHA-256. **PR с `config/windows-package.lock.json` нельзя объединять в `main` без отдельного разрешения владельца**, потому что это автоматически запускает публикацию релиза. Для ALEX новая `.51` также требует отдельного разрешения, Worker v50 для отката — v49 `e9db707f-8682-4db4-969c-cec646012f08`; откат обновления на ПК не подтверждён.
+
 ## Текущее: ALEX 0.18.50 УСТАНОВЛЕНА, причина Python traceback ещё не установлена
 
 - По разрешению владельца [PR #120](https://github.com/vl-ktk/qwen3.8-flash-next-125b-gsq-rco-abliterated-iq3-xxs/pull/120) merged в `main` **`3524bac95ae537478989ac3ba7e89446e90d4f8f`**. GitHub verified release **0.18.50**: run **45048820515 3/3 SUCCESS**, [prerelease](https://github.com/vl-ktk/qwen3.8-flash-next-125b-gsq-rco-abliterated-iq3-xxs/releases/tag/ktk-update-v0.18.50). Внешний `KTK-Update-0.18.50.zip` 61 692 829 байт, независимо загружен и проверен SHA-256 **`cc953dbd4cb440fff1d0e76d02f1171af67e6465bacb12773d8145d0a527c9db`**; внутренний ZIP SHA-256 **`a41c602368a54bf3c88c4b3b8f036760c0bd66059828e04dfc2dab898a3e3c1b`**, оба `sha256sum --check` PASS, оба `unzip -t` PASS; MANIFEST 0.18.50/source `3524bac9`/72 files/3 executables. Setup.exe unsigned/test — не объявлять подписанным.
