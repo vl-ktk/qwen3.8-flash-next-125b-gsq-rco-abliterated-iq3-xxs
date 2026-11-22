@@ -45,7 +45,9 @@
 - [x] После failed original-user diagnostic391821…: stopped/status/serve-plan/components ok, новая дата log21:24Z. Не считать .55 успешным startup fix.
 - [x] .56/#132: Windows6/6, Edge/release3/3, exact archive/source/72files; ALEX updated/synced/Updater.56, Worker56. Diagnostic611d98…: latest native log2463bytes, spec2/prefill256 подтверждены, но native error пока вне classifier.
 - [x] .57/#133: Windows6/6, Edge/release3/3, actual hashes/72files; ALEX.57/Worker57. Diagnostic0e13e… установил resident expert profile requirement (native markers/known flags); pinned generate.cpp4696 return2 при отсутствии --expert-profile.
-- [ ] .58: добавить уже имеющийся shipped Strata profile (196632bytes/pinnedSHA/48x512), exact .55-template migration с отдельным backup в обоих adapter; CI/release/install → read-only source-profile verification/exact old signature → fresh owner CUDA nonce и реальные ответы/два panel cycles.
+- [x] .58/#134: штатный profile/pinnedSHA/48x512 + exact .55 migration в обоих adapter. Windows CI6/6, Edge/release3/3, actual ZIP/source/72files; ALEX updated/synced/Updater.58 и Worker58.
+- [x] Original-user diagnostic7123e… 21:58:37Z успешно проверил настоящий source profile SHA на ALEX, status/serve-plan/components ok, stopped. В старом native log exact **resident_profile_required**, причина exit2 подтверждена сообщением. Нового GPU запуска ещё нет.
+- [ ] Получить запрошенный fresh owner CUDA nonce (plan5min), выполнить .58 acceptance до реальных ответов и двух manual HTTP cycles; при ошибке исправлять и проверять. Исправление/profile hash не считать completed.
 - [ ] NVIDIA exit255 и pending reboot учитывать как metadata, не считать доказанной причиной/обязательным reboot. Драйвер/Windows не менять без конкретного основания и отдельного разрешения.
 - [ ] По фактам устранить startup failure, затем новый отдельно подтверждённый настоящий CUDA-ответ и остановка.
 - [ ] Подтвердить два настоящих локальных HTTP-цикла панели: загрузка → вопрос → непустой ответ → выгрузка → повтор. Сохранить actual answers, время, stopped, доступную RAM/VRAM telemetry.
