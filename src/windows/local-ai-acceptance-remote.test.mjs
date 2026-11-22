@@ -158,10 +158,13 @@ test("a reportless task exposes only bounded scheduler failure evidence", async 
 test("runtime evidence rejects arbitrary log text and cannot attest a stopped GPU", () => {
   const value = normalizeRuntimeEvidence({ state: "observed", state_record: "absent", host_log: "observed", host_log_bytes: 12,
     host_log_at: "2026-11-22T15:53:11Z", findings: ["strata_module_missing", "secret_token", "strata_module_missing"], port_listening: false,
-    raw_log: "private", runtime_stopped_verified: true });
+    host_python_exception: "system_exit", server_python_exception: "PRIVATE_CUSTOM_EXCEPTION", raw_log: "private", runtime_stopped_verified: true });
   assert.deepEqual(value.findings, ["strata_module_missing"]);
+  assert.equal(value.host_python_exception, "system_exit");
+  assert.equal(value.server_python_exception, "unknown");
   assert.equal(value.runtime_stopped_verified, false);
-  assert.ok(!JSON.stringify(value).includes("secret_token") && !JSON.stringify(value).includes("private"));
+  assert.ok(!JSON.stringify(value).includes("secret_token") && !JSON.stringify(value).includes("private") &&
+    !JSON.stringify(value).includes("PRIVATE_CUSTOM_EXCEPTION"));
   assert.doesNotMatch(runtimeEvidencePowerShell, /\b(?:Start-Process|Stop-Process|Start-ScheduledTask|Remove-Item|Invoke-WebRequest|Set-Item)\b/i);
 });
 
@@ -181,8 +184,25 @@ test("native PowerShell reads only fixed bounded log signatures and state-file m
     assert.ok(raw.findings.includes("windows_dll_missing"));assert.equal(raw.server_log, "observed");
     assert.ok(raw.findings.includes("python_type_error"));
     assert.ok(raw.findings.includes("python_traceback"));
+    assert.equal(raw.host_python_exception, "none");
+    assert.equal(raw.server_python_exception, "type_error");
     assert.ok(!result.stdout.includes("PRIVATE_API_KEY") && !result.stdout.includes("SECRET_STATE") && !result.stdout.includes("PRIVATE_PROMPT") && !result.stdout.includes("PRIVATE_EXCEPTION_TEXT"));
     const safe = normalizeRuntimeEvidence(raw);assert.equal(safe.runtime_stopped_verified, false);
+    assert.equal(safe.server_python_exception, "type_error");
+
+    await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.server.log"), "PRIVATE_SERVER_SECRET\nTraceback (most recent call last):\nTypeError: OLDER_ERROR\nDuring handling of the above exception, another exception occurred:\nTraceback (most recent call last):\n  File \"PRIVATE_USER_PATH\", line 1\nsubprocess.CalledProcessError: PRIVATE_COMMAND\n");
+    const chained = JSON.parse((await promisify(execFile)(ps, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true })).stdout.trim());
+    assert.equal(chained.server_python_exception, "called_process_error");
+    assert.ok(!JSON.stringify(chained).includes("PRIVATE_") && !JSON.stringify(chained).includes("OLDER_ERROR"));
+
+    await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.server.log"), "Traceback (most recent call last):\nPrivateVendorError: PRIVATE_EXPLANATION\n");
+    const unknown = JSON.parse((await promisify(execFile)(ps, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true })).stdout.trim());
+    assert.equal(unknown.server_python_exception, "unclassified");
+    assert.ok(!JSON.stringify(unknown).includes("PrivateVendorError") && !JSON.stringify(unknown).includes("PRIVATE_EXPLANATION"));
+
+    await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.server.log"), "Traceback (most recent call last):\nAssertionError\n");
+    const noMessage = JSON.parse((await promisify(execFile)(ps, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true })).stdout.trim());
+    assert.equal(noMessage.server_python_exception, "assertion_error");
   } finally {
     assert.ok(path.resolve(dir).startsWith(path.resolve(tmpdir()) + path.sep) && /^ktk-runtime-evidence-/.test(path.basename(dir)));
     await rm(dir, { recursive: true, force: true });
