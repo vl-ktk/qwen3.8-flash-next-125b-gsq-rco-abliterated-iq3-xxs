@@ -14,7 +14,8 @@ const SOURCE_FILES = Object.freeze([
   "src/windows/main.mjs", "src/windows/mcp-server.mjs", "src/windows/model-preflight.mjs", "src/windows/pc-diagnostics.mjs", "src/windows/pc-maintenance.mjs", "src/windows/pc-updater-staging.mjs",
   "src/windows/strata-installer.mjs", "src/windows/strata-runtime.lock.json",
   "src/windows/sc117-model.mjs", "src/windows/sc117-model.lock.json",
-  "src/windows/sc117-inference.mjs",
+  "src/windows/sc117-inference.mjs", "src/windows/sc117-lifecycle.mjs",
+  "src/windows/local-chat.mjs", "src/windows/local-chat-ui.mjs",
   "src/windows/local-ai-setup.mjs",
   "src/windows/local-ai-remote.mjs",
   "src/windows/remote-update.mjs",
@@ -123,6 +124,8 @@ export async function buildWindowsPackage({ sourceRoot, vendorDir, outFile, sour
     await include(path.join(sourceRoot, "scripts/Run-KTKAcceptance.ps1"), "Run-KTKAcceptance.ps1");
     await include(path.join(sourceRoot, "scripts/Assert-KTKStaged.ps1"), "Assert-KTKStaged.ps1");
     await include(path.join(sourceRoot, "scripts/Start-KTKMCP.cmd"), "Start-KTKMCP.cmd");
+    await include(path.join(sourceRoot, "scripts/Start-KTKLocalChat.cmd"), "Start-KTKLocalChat.cmd");
+    await include(path.join(sourceRoot, "scripts/Start-KTKLocalChat.mjs"), "Start-KTKLocalChat.mjs");
     await include(path.join(sourceRoot, "config/KTKQwenMCP.xml"), "services/KTKQwenMCP.xml");
     await include(path.join(sourceRoot, "config/KTKQwenTunnel.xml"), "services/KTKQwenTunnel.xml");
     await include(path.join(sourceRoot, "config/KTKQwenUpdater.xml"), "services/KTKQwenUpdater.xml");
