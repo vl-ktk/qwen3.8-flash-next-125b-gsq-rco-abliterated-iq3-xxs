@@ -10,8 +10,10 @@ $source = Split-Path -Parent $MyInvocation.MyCommand.Path
 $runtimeNeeded = @('local-ai-setup.mjs','strata-installer.mjs','strata-runtime.lock.json',
     'sc117-model.mjs','sc117-model.lock.json','sc117-inference.mjs','windows-tools.mjs',
     'monitoring.mjs','administration.mjs','model-preflight.mjs','pc-diagnostics.mjs',
-    'remote-update.mjs','local-ai-remote.mjs','pc-maintenance.mjs','pc-updater-staging.mjs','origin-auth.mjs')
-foreach ($file in (@('bin\node.exe','Run-KTKUserUpdate.mjs','Run-KTKLocalAIJob.mjs') + @($runtimeNeeded | ForEach-Object { 'runtime\' + $_ }))) {
+    'remote-update.mjs','local-ai-remote.mjs','local-ai-acceptance-remote.mjs','pc-maintenance.mjs','pc-updater-staging.mjs','origin-auth.mjs',
+    'sc117-lifecycle.mjs','local-chat.mjs','local-chat-ui.mjs','sc117-acceptance.mjs')
+foreach ($file in (@('bin\node.exe','Run-KTKUserUpdate.mjs','Run-KTKLocalAIJob.mjs','Run-KTKCUDAAcceptance.mjs',
+    'Start-KTKLocalChat.mjs','Start-KTKLocalChat.cmd','Register-KTKCUDAAcceptance.ps1') + @($runtimeNeeded | ForEach-Object { 'runtime\' + $_ }))) {
     if (-not (Test-Path -LiteralPath (Join-Path $source $file) -PathType Leaf)) { throw 'user_updater_payload_incomplete' }
 }
 if (-not [Environment]::Is64BitOperatingSystem -or [Environment]::OSVersion.Version.Build -lt 19045) { throw 'user_updater_unsupported_windows' }
@@ -48,6 +50,11 @@ if (Test-Path -LiteralPath $root) {
 Copy-Item -LiteralPath (Join-Path $source 'bin\node.exe') -Destination $node -Force -ErrorAction Stop
 Copy-Item -LiteralPath (Join-Path $source 'Run-KTKUserUpdate.mjs') -Destination $entry -Force -ErrorAction Stop
 Copy-Item -LiteralPath (Join-Path $source 'Run-KTKLocalAIJob.mjs') -Destination $localAiEntry -Force -ErrorAction Stop
+foreach ($file in @('Run-KTKCUDAAcceptance.mjs','Start-KTKLocalChat.mjs','Start-KTKLocalChat.cmd')) {
+    $target = Join-Path $root $file
+    if ((Test-Path -LiteralPath $target) -and ([IO.File]::GetAttributes($target) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'user_updater_link_denied' }
+    Copy-Item -LiteralPath (Join-Path $source $file) -Destination $target -Force -ErrorAction Stop
+}
 $localRuntime = Join-Path $root 'runtime'
 if (Test-Path -LiteralPath $localRuntime) {
     if (-not (Test-Path -LiteralPath $localRuntime -PathType Container) -or
@@ -84,4 +91,5 @@ if (-not $existing) {
     $action.WorkingDirectory = $root
     $null = $folder.RegisterTaskDefinition($taskName,$definition,6,$sid,$null,3)
 }
-Write-Output 'KTK user-scoped updater registered. Future approved model/runtime work runs without elevation.'
+& (Join-Path $source 'Register-KTKCUDAAcceptance.ps1') -UserRoot $root -OwnerSid $sid | Out-Null
+Write-Output 'KTK user-scoped updater and demand-only acceptance task registered. Neither starts a model.'

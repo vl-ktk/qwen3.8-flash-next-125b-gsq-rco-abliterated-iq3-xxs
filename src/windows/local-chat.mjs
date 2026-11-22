@@ -31,7 +31,8 @@ async function readMessages(request) {
   return input.messages;
 }
 
-export async function startLocalChat({ lifecycle, port = 18765 } = {}) {
+// 18765 belongs to the privileged KTK updater; the user panel is separate.
+export async function startLocalChat({ lifecycle, port = 18766 } = {}) {
   const token = randomBytes(32).toString("base64url");
   const expected = Buffer.from(`Bearer ${token}`);
   let authority, origin;

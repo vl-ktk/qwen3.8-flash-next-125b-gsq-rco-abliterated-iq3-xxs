@@ -171,7 +171,7 @@ export async function testSc117Inference({ approved = false, platform = process.
   let identity;
   try {
     if (onStage) await onStage("starting");
-    const started = await command(["runtime", "start", "--profile", PROFILE, "--wait", "900", "--shutdown-timeout", "30", "--output", "json"], 950000);
+    const started = await command(["runtime", "start", "--profile", PROFILE, "--die-with-pid", String(process.pid), "--wait", "900", "--shutdown-timeout", "30", "--output", "json"], 950000);
     identity = ownedIdentity(started);
   } catch {
     // If startup timed out after spawning a detached runtime, we must not

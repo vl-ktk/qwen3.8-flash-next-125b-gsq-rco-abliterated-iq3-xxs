@@ -10,6 +10,7 @@ import { createPcMaintenanceController, createWindowsTunnelAdapter,
 import { markKtkUpdateStage, createKtkStageAdapter } from "./pc-updater-staging.mjs";
 import { createLocalAiRemoteController, inspectKtkUserTask, queueKtkLocalAiJob,
   validateLocalAiPrepare, validateLocalAiConfirm } from "./local-ai-remote.mjs";
+import { createAcceptanceController, queueKtkAcceptanceJob, validateAcceptanceConfirmation } from "./local-ai-acceptance-remote.mjs";
 
 const exec = promisify(execFile);
 const VERSION = /^0\.18\.[1-9]\d{0,3}$/;
@@ -69,23 +70,26 @@ export function signUpdateRequest(keyText, method, route, body = "", now = Date.
 
 export async function callLocalUpdater(action, offer, { keyText, fetcher = fetch, port = 18765 } = {}) {
   if (!["update", "status", "resume", "maintenance_preview", "maintenance_apply", "maintenance_status",
-    "local_ai_status", "local_ai_preview", "local_ai_install", "local_ai_repair"].includes(action)) fail("unknown_update_action");
+    "local_ai_status", "local_ai_preview", "local_ai_install", "local_ai_repair",
+    "acceptance_status", "acceptance_preview", "acceptance_run"].includes(action)) fail("unknown_update_action");
   if (typeof keyText !== "string") fail("updater_not_configured");
   const route = ({ update: "/v1/update", status: "/v1/status", resume: "/v1/resume",
     maintenance_preview: "/v1/maintenance/preview", maintenance_apply: "/v1/maintenance/apply",
     maintenance_status: "/v1/maintenance/status", local_ai_status: "/v1/local-ai/status",
-    local_ai_preview: "/v1/local-ai/preview", local_ai_install: "/v1/local-ai/install", local_ai_repair: "/v1/local-ai/repair" })[action];
+    local_ai_preview: "/v1/local-ai/preview", local_ai_install: "/v1/local-ai/install", local_ai_repair: "/v1/local-ai/repair",
+    acceptance_status: "/v1/cuda-acceptance/status", acceptance_preview: "/v1/cuda-acceptance/preview", acceptance_run: "/v1/cuda-acceptance/run" })[action];
   const body = action === "update" ? JSON.stringify(validateUpdateOffer(offer)) :
     action === "maintenance_preview" ? JSON.stringify(validateMaintenancePreview(offer)) :
       action === "maintenance_apply" ? JSON.stringify(validateMaintenanceApply(offer)) :
         action === "local_ai_preview" ? JSON.stringify(validateLocalAiPrepare(offer)) :
-          ["local_ai_install", "local_ai_repair"].includes(action) ? JSON.stringify(validateLocalAiConfirm(offer)) : "";
-  const method = ["status", "maintenance_status", "local_ai_status"].includes(action) ? "GET" : "POST";
+          ["local_ai_install", "local_ai_repair"].includes(action) ? JSON.stringify(validateLocalAiConfirm(offer)) :
+            action === "acceptance_run" ? JSON.stringify(validateAcceptanceConfirmation(offer)) : "";
+  const method = ["status", "maintenance_status", "local_ai_status", "acceptance_status"].includes(action) ? "GET" : "POST";
   const response = await fetcher(`http://127.0.0.1:${port}${route}`, {
     method, redirect: "error", body: body || undefined,
     headers: signUpdateRequest(keyText, method, route, body),
-    signal: AbortSignal.timeout(["maintenance_apply", "local_ai_install", "local_ai_repair"].includes(action) ? 45000 :
-      ["maintenance_preview", "local_ai_preview"].includes(action) ? 22000 : 4500),
+    signal: AbortSignal.timeout(["maintenance_apply", "local_ai_install", "local_ai_repair", "acceptance_run"].includes(action) ? 45000 :
+      ["maintenance_preview", "local_ai_preview", "acceptance_preview", "acceptance_status"].includes(action) ? 30000 : 4500),
   }).catch(() => fail("updater_unavailable"));
   if (!response.ok) fail("updater_unavailable");
   return response.json().catch(() => fail("updater_unavailable"));
@@ -184,7 +188,7 @@ export async function applyVerifiedRelease(offer, { updaterRoot, dataRoot, stage
 export function createUpdaterServer({ keyText, port = 18765, host = "127.0.0.1", apply = applyVerifiedRelease,
   updaterRoot, dataRoot, statusFile = path.join(dataRoot, "status.json"), initialStatus = { status: "idle" },
   checkUser = async () => null, resumeUser = async () => ({ status: "waiting_for_login" }),
-  pcMaintenance = null, pcLocalAi = null } = {}) {
+  pcMaintenance = null, pcLocalAi = null, pcAcceptance = null } = {}) {
   if (host !== "127.0.0.1" || !Number.isInteger(port) || port < 0 || port > 65535) fail("invalid_updater_bind");
   const verify = createOriginVerifier(keyText);
   let state = initialStatus;
@@ -194,14 +198,33 @@ export function createUpdaterServer({ keyText, port = 18765, host = "127.0.0.1",
     try {
       if (req.headers.host !== `127.0.0.1:${server.address().port}` || req.headers.origin) return reply(403, { error: "forbidden" });
       if (!["/v1/update", "/v1/status", "/v1/resume", "/v1/maintenance/preview", "/v1/maintenance/apply", "/v1/maintenance/status",
-        "/v1/local-ai/status", "/v1/local-ai/preview", "/v1/local-ai/install", "/v1/local-ai/repair"].includes(req.url)) return reply(404, { error: "not_found" });
-      const method = ["/v1/status", "/v1/maintenance/status", "/v1/local-ai/status"].includes(req.url) ? "GET" : "POST";
+        "/v1/local-ai/status", "/v1/local-ai/preview", "/v1/local-ai/install", "/v1/local-ai/repair",
+        "/v1/cuda-acceptance/status", "/v1/cuda-acceptance/preview", "/v1/cuda-acceptance/run"].includes(req.url)) return reply(404, { error: "not_found" });
+      const method = ["/v1/status", "/v1/maintenance/status", "/v1/local-ai/status", "/v1/cuda-acceptance/status"].includes(req.url) ? "GET" : "POST";
       if (req.method !== method) return reply(405, { error: "method_not_allowed" });
       let size = 0;
       const parts = [];
       for await (const chunk of req) { size += chunk.length; if (size > MAX_REQUEST) return reply(413, { error: "too_large" }); parts.push(chunk); }
       const raw = Buffer.concat(parts);
       if (!verify(req.headers, method, req.url, raw)) return reply(403, { error: "denied" });
+      if (req.url.startsWith("/v1/cuda-acceptance/")) {
+        if (!pcAcceptance) return reply(503, { error: "acceptance_not_configured" });
+        try {
+          if (req.url.endsWith("/status")) {
+            if (raw.length) return reply(400, { error: "invalid_arguments" });
+            return reply(200, await pcAcceptance.status());
+          }
+          if (state.status === "running" || pcMaintenance?.isBusy?.() || pcLocalAi?.isBusy?.()) return reply(409, { error: "acceptance_busy" });
+          if (req.url.endsWith("/preview")) {
+            if (raw.length) return reply(400, { error: "invalid_arguments" });
+            return reply(200, await pcAcceptance.preview());
+          }
+          return reply(200, await pcAcceptance.run(validateAcceptanceConfirmation(JSON.parse(raw.toString("utf8")))));
+        } catch (error) { return reply(409, { error: /^acceptance_[a-z0-9_]{1,80}$/.test(error?.code ?? "") ? error.code : "acceptance_unavailable" }); }
+      }
+      // Service updates, repairs and maintenance cannot race GPU acceptance.
+      if (method === "POST" && pcAcceptance && (pcAcceptance.isBusy() ||
+          ["Running", "Queued"].includes((await pcAcceptance.status()).task_state))) return reply(409, { error: "acceptance_busy" });
       if (req.url.startsWith("/v1/maintenance/")) {
         if (!pcMaintenance) return reply(503, { error: "maintenance_not_configured" });
         try {
@@ -343,8 +366,9 @@ export async function runUpdaterService() {
     staging: createKtkStageAdapter({ dataRoot, keyText }), ...createPrivateMaintenanceReceiptStore(dataRoot) });
   const pcLocalAi = createLocalAiRemoteController({ inspect: inspectKtkUserTask,
     queue: job => queueKtkLocalAiJob(job, { dataRoot }) });
+  const pcAcceptance = createAcceptanceController({ queue: job => queueKtkAcceptanceJob(job, { dataRoot }) });
   const server = createUpdaterServer({ keyText, updaterRoot, dataRoot, initialStatus,
-    checkUser: inspectFixedUserTask, resumeUser: runFixedUserTask, pcMaintenance, pcLocalAi });
+    checkUser: inspectFixedUserTask, resumeUser: runFixedUserTask, pcMaintenance, pcLocalAi, pcAcceptance });
   await new Promise((resolve, reject) => { server.once("error", reject); server.listen(18765, "127.0.0.1", resolve); });
   process.stdout.write("KTK update service ready on loopback\n");
 }

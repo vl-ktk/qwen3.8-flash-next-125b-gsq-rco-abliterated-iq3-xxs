@@ -10,6 +10,7 @@ import { normalizePcFullAudit, normalizePcGpuAudit, normalizePcStorageAudit, nor
 import { callLocalUpdater, validateUpdateOffer } from "./remote-update.mjs";
 import { validateMaintenancePreview, validateMaintenanceApply } from "./pc-maintenance.mjs";
 import { validateLocalAiPrepare, validateLocalAiConfirm } from "./local-ai-remote.mjs";
+import { validateAcceptanceConfirmation } from "./local-ai-acceptance-remote.mjs";
 
 const execFileAsync = promisify(execFile);
 const MAX_READ = 32 * 1024;
@@ -428,6 +429,11 @@ try {
 function validate(name, args) {
   if (!isRecord(args)) throw safeError("invalid_arguments");
   const keys = Object.keys(args);
+  if (["local_ai_acceptance_prepare", "local_ai_acceptance_status"].includes(name)) {
+    if (keys.length) throw safeError("invalid_arguments");
+    return {};
+  }
+  if (name === "local_ai_acceptance_run") return validateAcceptanceConfirmation(args);
   if (["system_info", "system_monitor", "admin_status", "pc_preflight", "storage_check", "runtime_check", "installation_plan", "pc_full_audit", "pc_gpu_audit", "pc_storage_audit", "pc_storage_mapping", "pc_memory_audit", "pc_install_diagnostics", "pc_user_task_status", "pc_oneshot_task_status", "pc_readiness_report", "pc_performance_advice", "pc_maintenance_status", "local_ai_install_status", "local_ai_health", "model_status", "update_status", "update_resume"].includes(name)) {
     if (keys.length) throw safeError("invalid_arguments");
     return {};
@@ -592,6 +598,21 @@ const DEFINITIONS = Object.freeze({
     inputSchema: { type: "object", properties: { plan_id: { type: "string", pattern: "^[a-f0-9]{32}$" }, confirmation: { type: "string", pattern: "^CONFIRM KTK LOCAL AI [a-f0-9]{32}$" } }, required: ["plan_id", "confirmation"], additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
   },
+  local_ai_acceptance_prepare: {
+    name: "local_ai_acceptance_prepare", description: "Read-only plan for separately owner-approved CUDA inference and two manual local-chat load/generate/unload acceptance cycles. Does not start a model.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false },
+  },
+  local_ai_acceptance_run: {
+    name: "local_ai_acceptance_run", description: "After explicit one-shot OWNER chat approval, run the fixed CUDA and two-cycle local-chat acceptance in the original limited user task. Rehash pinned files, generate real answers and stop owned runtimes. Never runs from startup, repair or update. No commands, paths or prompts accepted.",
+    inputSchema: { type: "object", properties: { plan_id: { type: "string", pattern: "^[a-f0-9]{32}$" }, confirmation: { type: "string", pattern: "^CONFIRM KTK CUDA ACCEPTANCE [a-f0-9]{32}$" } }, required: ["plan_id", "confirmation"], additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+  },
+  local_ai_acceptance_status: {
+    name: "local_ai_acceptance_status", description: "Read the bounded original-user CUDA/manual-chat acceptance report, attempt, actual test answers and stopped result. Historical user-task evidence; independent verification remains false. Never starts a model.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+  },
   process_list: {
     name: "process_list", description: "List at most 50 Windows processes (optional exact process name). No command lines or secrets.",
     inputSchema: { type: "object", properties: {
@@ -656,7 +677,7 @@ async function readAllowedFile(filePath, roots) {
 export function createWindowsToolRegistry({ allowedFileRoots = [], runWindowsQuery = runPowerShellQuery, readNvidia = queryNvidiaGpus, identityConfigured = false,
   updater = callLocalUpdater, updaterKey = null } = {}) {
   if (!Array.isArray(allowedFileRoots) || allowedFileRoots.some(root => typeof root !== "string" || !path.isAbsolute(root))) throw safeError("invalid_file_roots");
-  const available = ["system_info", "system_monitor", "process_list", "service_status", "app_status", "admin_status", "pc_preflight", "storage_check", "runtime_check", "installation_plan", "pc_full_audit", "pc_gpu_audit", "pc_storage_audit", "pc_memory_audit", "pc_install_diagnostics", "pc_readiness_report", "pc_performance_advice", ...(updaterKey ? ["pc_maintenance_preview", "pc_maintenance_apply", "pc_maintenance_status", "local_ai_install_status", "local_ai_health", "model_status", "local_ai_install_prepare", "local_ai_install_resume", "local_ai_repair", "update_status", "update_apply", "update_resume"] : []), ...(allowedFileRoots.length ? ["file_read"] : [])];
+  const available = ["system_info", "system_monitor", "process_list", "service_status", "app_status", "admin_status", "pc_preflight", "storage_check", "runtime_check", "installation_plan", "pc_full_audit", "pc_gpu_audit", "pc_storage_audit", "pc_memory_audit", "pc_install_diagnostics", "pc_readiness_report", "pc_performance_advice", ...(updaterKey ? ["local_ai_acceptance_prepare", "local_ai_acceptance_run", "local_ai_acceptance_status", "pc_maintenance_preview", "pc_maintenance_apply", "pc_maintenance_status", "local_ai_install_status", "local_ai_health", "model_status", "local_ai_install_prepare", "local_ai_install_resume", "local_ai_repair", "update_status", "update_apply", "update_resume"] : []), ...(allowedFileRoots.length ? ["file_read"] : [])];
   const safeGpu = async () => {
     try { return await readNvidia(); } catch { return { status: "unavailable", reason: "gpu_inventory_failed", gpus: [] }; }
   };
@@ -701,6 +722,11 @@ export function createWindowsToolRegistry({ allowedFileRoots = [], runWindowsQue
     async call(name, args) {
       if (!available.includes(name)) throw safeError("unknown_tool");
       const params = validate(name, args);
+      if (["local_ai_acceptance_prepare", "local_ai_acceptance_run", "local_ai_acceptance_status"].includes(name)) {
+        if (!updaterKey) throw safeError("acceptance_not_configured");
+        const action = name === "local_ai_acceptance_prepare" ? "acceptance_preview" : name === "local_ai_acceptance_run" ? "acceptance_run" : "acceptance_status";
+        return updater(action, params, { keyText: updaterKey });
+      }
       if (["update_status", "update_apply", "update_resume"].includes(name)) {
         if (!updaterKey) throw safeError("updater_not_configured");
         return updater(name === "update_apply" ? "update" : name === "update_resume" ? "resume" : "status", params, { keyText: updaterKey });

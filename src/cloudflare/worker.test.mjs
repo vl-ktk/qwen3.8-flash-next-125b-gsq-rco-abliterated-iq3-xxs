@@ -241,6 +241,24 @@ test("Strata/SC117 user installer requires distinct OAuth scope and exact owner-
   assert.equal((await f.mcp(read.access_token, "tools/call", { name: "model_status", arguments: {} })).status, 200);
 });
 
+test("CUDA acceptance is an explicit fixed installation test, blocked to read/update grants", async t => {
+  const f = await fixture(t);
+  const read = await f.login();
+  const updater = await f.login({ scope: "qwen:read qwen:update qwen:maintenance" });
+  const installer = await f.login({ scope: "qwen:read qwen:localai:install" });
+  const plan_id = "c".repeat(32);
+  const request = { name: "local_ai_acceptance_run", arguments: { plan_id, confirmation: `CONFIRM KTK CUDA ACCEPTANCE ${plan_id}` } };
+  for (const auth of [read, updater]) assert.equal((await f.mcp(auth.access_token, "tools/call", request)).status, 403);
+  for (const args of [{ ...request.arguments, prompt: "anything" }, { ...request.arguments, confirmation: "yes" }]) {
+    assert.equal((await f.mcp(installer.access_token, "tools/call", { ...request, arguments: args })).status, 400);
+  }
+  assert.equal((await f.mcp(installer.access_token, "tools/call", request)).status, 200);
+  for (const name of ["local_ai_acceptance_prepare", "local_ai_acceptance_status"]) {
+    assert.equal((await f.mcp(read.access_token, "tools/call", { name, arguments: {} })).status, 200);
+    assert.equal((await f.mcp(read.access_token, "tools/call", { name, arguments: { start: true } })).status, 400);
+  }
+});
+
 test("origin shared key is required before device attestation and MCP forwarding", async t => {
   const f = await fixture(t, { gatewayConfigured: false });
   const login = await f.login();

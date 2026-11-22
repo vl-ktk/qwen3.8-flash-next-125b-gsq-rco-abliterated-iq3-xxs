@@ -21,6 +21,7 @@ export const TOOL_SCOPES = Object.freeze({
   pc_maintenance_apply: "qwen:maintenance",
   local_ai_install_status: "qwen:read", local_ai_health: "qwen:read", model_status: "qwen:read",
   local_ai_install_prepare: "qwen:read", local_ai_install_resume: "qwen:localai:install", local_ai_repair: "qwen:localai:install",
+  local_ai_acceptance_prepare: "qwen:read", local_ai_acceptance_status: "qwen:read", local_ai_acceptance_run: "qwen:localai:install",
   update_status: "qwen:read", update_apply: "qwen:update", update_resume: "qwen:update",
 });
 const VERSION = /^0\.18\.[1-9]\d{0,3}$/;
@@ -189,6 +190,15 @@ export class QwenOAuthState extends DurableObject {
           if (!args || Array.isArray(args) || typeof args !== "object" ||
               Object.keys(args).join() !== "operation" || !["prepare", "repair"].includes(args.operation))
             return json(400, { error: "invalid_local_ai_request" });
+        }
+        if (["local_ai_acceptance_prepare", "local_ai_acceptance_status"].includes(message.params.name)) {
+          const args = message.params.arguments;
+          if (!args || Array.isArray(args) || typeof args !== "object" || Object.keys(args).length) return json(400, { error: "invalid_acceptance_request" });
+        }
+        if (message.params.name === "local_ai_acceptance_run") {
+          const args = message.params.arguments;
+          if (!args || Array.isArray(args) || typeof args !== "object" || Object.keys(args).sort().join() !== "confirmation,plan_id" ||
+              typeof args.plan_id !== "string" || !/^[a-f0-9]{32}$/.test(args.plan_id) || args.confirmation !== `CONFIRM KTK CUDA ACCEPTANCE ${args.plan_id}`) return json(400, { error: "invalid_acceptance_request" });
         }
         if (["local_ai_install_resume", "local_ai_repair"].includes(message.params.name)) {
           const args = message.params.arguments;
