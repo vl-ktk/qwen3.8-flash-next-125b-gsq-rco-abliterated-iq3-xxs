@@ -169,8 +169,10 @@ export async function inspectKtkUserTask({ invokeCommand = invoke,
       $report=Read-KTKLocalAIReport $reportPath;
       $result.installation_report_state='missing';
       if ($report.source -ceq 'KTK_user_local_ai_job') {
+        $entryFailure=$report.status -ceq 'failed' -and $report.phase -ceq 'entrypoint' -and
+          -not $report.PSObject.Properties['attempt'];
         if ($report.status -cnotin @('running','completed','failed') -or
-            [string]$report.attempt -cnotmatch '^[a-f0-9]{32}$' -or
+            (-not $entryFailure -and [string]$report.attempt -cnotmatch '^[a-f0-9]{32}$') -or
             [string]$report.at -cnotmatch '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z$') { throw 'local_ai_report_untrusted' };
         if ($report.status -ceq 'completed') {
           $completed=Read-KTKLocalAIReport $resultPath;
@@ -243,8 +245,9 @@ export async function inspectKtkUserTask({ invokeCommand = invoke,
       task_event_id: taskEventId, task_event_utc: taskEventAt, task_event_result: taskEventResult,
       task_events: value.task_events === "unavailable" ? "unavailable" : "unknown",
       installation_status: value.installation_status, installation_report_state: reportState,
+      ...(reportedAt ? { installation_reported_at: reportedAt } : {}),
       ...(reportedAt && typeof value.installation_attempt === "string" && HEX32.test(value.installation_attempt) ?
-        { installation_reported_at: reportedAt, installation_attempt: value.installation_attempt } : {}),
+        { installation_attempt: value.installation_attempt } : {}),
       phase, ...(code ? { code } : {}), ...progress, ...files,
       ...(guiReport ? { gui_last_report: guiReport } : {}),
       ...(typeof value.file_sha256_verified_during_this_attempt === "boolean" ? { file_sha256_verified_during_this_attempt: value.file_sha256_verified_during_this_attempt } : {}) };

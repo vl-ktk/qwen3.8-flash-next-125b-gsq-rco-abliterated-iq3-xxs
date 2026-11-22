@@ -202,6 +202,14 @@ test("Windows PowerShell reads the exact user receipt and rejects a mixed attemp
   assert.equal(mixed.installation_report_state, "unavailable");
   assert.equal(mixed.file_sha256_verified_during_this_attempt, undefined);
 
+  await writeJson(path.join(reports, "status.json"), { schema: 1, source: evidence.source, at,
+    status: "failed", phase: "entrypoint", code: "local_ai_user_file_missing" });
+  const entry = await inspectKtkUserTask({ invokeCommand });
+  assert.equal(entry.installation_status, "failed");
+  assert.equal(entry.installation_reported_at, at);
+  assert.equal(entry.installation_attempt, undefined);
+  assert.equal(entry.code, "local_ai_user_file_missing");
+
   await rm(path.join(reports, "status.json"));
   await rm(resultPath);
   const missing = await inspectKtkUserTask({ invokeCommand });
