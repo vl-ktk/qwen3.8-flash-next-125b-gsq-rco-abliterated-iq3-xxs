@@ -28,7 +28,9 @@
 - [x] **0.18.50 выложена и установлена** по разрешению владельца: `main` 3524bac9, release 45048820515 3/3, оба ZIP SHA-256 и MANIFEST проверены; Worker v50 `3041feab-7394-47af-8a27-5e8a10095493` (6 остальных binding без изменений; откат v49), PC .50/user_runner_synced/resident_updater_upgraded, 3 KTK службы Running/Automatic.
 - [x] Read-only original-user diagnostic `4d1f4cf0fbc3e9d537820ac9f79e5c8c`: `diagnosed`, `runtime_status=stopped`, `serve_plan=ok`, `components_verify=ok`, **никакой component_integrity_failed**; в старом логе `python_traceback` + `parent_exit_cleanup`, но тип Python exception не распознан. Это **не** запуск CUDA, а stopped только observed.
 - [x] Подготовлен **source-only** (пока не выпущенный) read-only классификатор последнего Python exception в фиксированных host/server логах: только allowlist enum, без текста исключения, путей, ключей, старта GPU. Local `npm test` 303 PASS/2 SKIP, `check:local-ai` PASS.
-- [ ] Native Windows CI для нового классификатора, отдельное разрешение владельца на будущий релиз и только после этого новая no-inference диагностика на ALEX.
+- [ ] Отдельное разрешение владельца на будущий релиз и только после этого новая no-inference диагностика на ALEX.
+- [x] Классификатор PR #122 merged `b29290f`: Windows CI 6/6 SUCCESS (45051143069), Edge SUCCESS (45051143139), только код — PC остаётся .50.
+- [ ] Подготовить и проверить PR кандидата **0.18.51** со всеми version gates и Windows ZIP/Setup artifacts; **не merge**, пока владелец отдельно не разрешит production release. Потом отдельный подтверждённый update ALEX и read-only диагностика новой ошибки.
 - [ ] По фактам устранить startup failure, затем новый отдельно подтверждённый настоящий CUDA-ответ и остановка.
 - [ ] Подтвердить два настоящих локальных HTTP-цикла панели: загрузка → вопрос → непустой ответ → выгрузка → повтор. Сохранить actual answers, время, stopped, доступную RAM/VRAM telemetry.
 - [ ] Независимо проверить завершение своего runtime после теста. Исторический user-task report остаётся independent_verification:false и сам не доказывает текущее состояние GPU.
