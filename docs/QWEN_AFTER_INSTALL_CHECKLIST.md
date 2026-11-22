@@ -39,7 +39,9 @@
 - [x] Воспроизведён CRLF-дефект exception parser .52 на настоящем PS5.1; исправление .53 и regression PASS.
 - [x] .53/#128: Windows 6/6, Edge, release 3/3, exact ZIP/source/72 files проверены; ALEX MCP/user helper/Updater .53, Worker53. Diagnostic e59c23… указывает strata_server:924 — pinned source raises EngineDied при выходе native engine до READY.
 - [x] .54/#129: Windows6/6, Edge/release3/3, exact ZIP/72files; ALEX .54, Worker54. Original-user diagnostic 2be5d0…: engine_died, strata_server:924, engine exit2.
-- [ ] .55: обязательные native IQ параметры --spec2/--prefill256, явный MTP, stopped+exact-template migration с rollback backup; CI/release/hash/install → no-GPU old-log signature → fresh owner-confirmed CUDA acceptance.
+- [x] .55/#130: обязательные native IQ spec2/prefill256/explicit MTP, exact-template migration с backup. Windows CI6/6 (полный inference suite), Edge/release3/3, exact ZIP/source/72 files; ALEX updated/synced/Updater .55, Worker55, 3 службы Running.
+- [x] Original-user diagnostic 9ee6ad… 21:18:12Z: stopped/CLI/components ok; исторический native exit2, engine_died; сообщение native IQ requirement НЕ найдено в этом фрагменте. Причина как фактическое сообщение не доказана.
+- [ ] Получить fresh nonce от владельца (штатный plan подготовлен, 5 минут) и выполнить реальную CUDA-приёмку .55. До load миграция run-config/backup не выполнялась. Не объявлять успех на основании установленного исправления.
 - [ ] NVIDIA exit255 и pending reboot учитывать как metadata, не считать доказанной причиной/обязательным reboot. Драйвер/Windows не менять без конкретного основания и отдельного разрешения.
 - [ ] По фактам устранить startup failure, затем новый отдельно подтверждённый настоящий CUDA-ответ и остановка.
 - [ ] Подтвердить два настоящих локальных HTTP-цикла панели: загрузка → вопрос → непустой ответ → выгрузка → повтор. Сохранить actual answers, время, stopped, доступную RAM/VRAM telemetry.
