@@ -23,7 +23,9 @@
 - [x] Владелец передал новую одноразовую фразу. Попытка 99444684e8fbe508500bf3f53b24a130, 15:52:01 UTC: Running/rehashing_six_pinned_assets с matching report. Исходный SID/Limited gate пройден; queued/rehash не считать GPU-успехом.
 - [x] Попытка 99444684… прошла fresh rehash шести файлов и signed CUDA inventory, затем завершилась failed/initial_cuda_test 15:53:11 UTC: sc117_runtime_start_unconfirmed_manual_attention_required. Это отрицательная приёмка.
 - [x] .48: Windows 6/6, Edge/release SUCCESS; ZIP/72 файла проверены, Worker v48, MCP/Updater .48 на ALEX. User helper .47 сохранён. SYSTEM runtime diagnostic unavailable; это не причина и не GPU PASS.
-- [ ] .49: Windows/Edge CI → проверенный выпуск/rollback → явный пустой local_ai_runtime_diagnostics в исходном Limited task; дождаться diagnosed с matching attempt. Ни модель, ни repair не запускаются.
+- [x] .49 из #118: Windows 6/6, Edge/release SUCCESS; source/ZIP/72 файла проверены. Worker v49, MCP/user helper/Updater .49 подтверждены на ALEX; jobs не запускались обновлением.
+- [ ] Перечитать каталог инструментов активного чата: карточка plugin уже показывает новую local_ai_runtime_diagnostics (33 tools), но агент видит 32 и не может её вызвать. Владелец уведомлён об обновлении/переоткрытии этого чата.
+- [ ] Сразу после появления tool вызвать пустой local_ai_runtime_diagnostics в исходном Limited task и дождаться matching diagnosed; не подменять его repair/acceptance и не запускать GPU вслепую.
 - [ ] По фактам устранить startup failure, затем новый отдельно подтверждённый настоящий CUDA-ответ и остановка.
 - [ ] Подтвердить два настоящих локальных HTTP-цикла панели: загрузка → вопрос → непустой ответ → выгрузка → повтор. Сохранить actual answers, время, stopped, доступную RAM/VRAM telemetry.
 - [ ] Независимо проверить завершение своего runtime после теста. Исторический user-task report остаётся independent_verification:false и сам не доказывает текущее состояние GPU.
