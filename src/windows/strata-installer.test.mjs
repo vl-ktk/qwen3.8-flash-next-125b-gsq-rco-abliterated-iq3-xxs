@@ -55,11 +55,11 @@ test("fresh KTK install runs only verified local script and signed updater, with
       assert.match(program.toLowerCase(), /windowspowershell\\v1\.0\\powershell\.exe$/);
       assert.deepEqual(args.slice(0, 4), ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"]);
       assert.equal(args[4], "-File");
-      await mkdir(path.join(root, "terminal", "current", "python"), { recursive: true });
-      await writeFile(path.join(root, "terminal", "current", "python", "python.exe"), "fake-python");
-      await writeFile(path.join(root, "terminal", "current", "strata.py"), "fake-entry");
+      await mkdir(path.join(root, "terminal", "0.1.63", "python"), { recursive: true });
+      await writeFile(path.join(root, "terminal", "0.1.63", "python", "python.exe"), "fake-python");
+      await writeFile(path.join(root, "terminal", "0.1.63", "strata.py"), "fake-entry");
     } else {
-      assert.equal(program, path.join(root, "terminal", "current", "python", "python.exe"));
+      assert.equal(program, path.join(root, "terminal", "0.1.63", "python", "python.exe"));
     }
     return { stdout: calls.length === 2 ? "Strata 0.2.17" : calls.length === 4 ? JSON.stringify({ schema_version: 1, ok: true, families: [{ family: "qwen", engines: [{ active: true, fits: true, version: "0.1.63", backend: "cuda", variant: "cuda12" }] }] }) : "{}", stderr: "" };
   };
@@ -118,7 +118,7 @@ test("each Strata subprocess failure reports a bounded stage code without exposi
       const invoke = async () => {
         calls += 1;
         if (calls === 1 && index !== 0) {
-          const bin = path.join(root, "terminal", "current");
+          const bin = path.join(root, "terminal", "0.1.63");
           await mkdir(path.join(bin, "python"), { recursive: true });
           await writeFile(path.join(bin, "python", "python.exe"), "fake-python");
           await writeFile(path.join(bin, "strata.py"), "fake-entry");
@@ -166,4 +166,19 @@ test("explicit local recovery removes only an incomplete KTK attempt, never a re
   await writeFile(marker, JSON.stringify({ schema: 1, version: lock.app_version, status: "installing", nonce: "f".repeat(32) }));
   assert.equal((await recoverIncompleteStrata(options(root))).status, "incomplete_install_removed");
   assert.equal(await fileExists(root), false);
+});
+
+test("terminal release errors return fixed categories without exposing vendor details", async t => {
+  const parent = await temp(t);
+  for (const [stderr, code] of [
+    ["the release folder's signed feed could not be verified", "strata_terminal_feed_unverified"],
+    ["the archive could not be unpacked", "strata_terminal_unpack_failed"],
+    ["the download stopped:", "strata_terminal_network_failed"],
+    ["does not match the release's checksum", "strata_terminal_checksum_failed"],
+  ]) {
+    const root = path.join(parent, code, "Strata");
+    await assert.rejects(installStrata({ ...options(root), getScript: async () => Buffer.from("fixture"),
+      invoke: async () => { throw Object.assign(new Error("private log"), { stderr: stderr + " private log" }); } }),
+      error => error.code === code && error.message === code);
+  }
 });

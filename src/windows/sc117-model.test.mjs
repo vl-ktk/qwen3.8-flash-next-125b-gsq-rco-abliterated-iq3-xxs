@@ -199,11 +199,12 @@ test("incomplete download stays on D: after free space drops below fresh-install
 async function mockStrata(t) {
   const root = await fixture(t);
   const strata = path.join(root, "Strata");
-  const bin = path.join(strata, "terminal", "current");
+  const bin = path.join(strata, "terminal", "0.1.63");
   await mkdir(path.join(bin, "python"), { recursive: true });
   await mkdir(path.join(bin, "tools"));
   await writeFile(path.join(strata, "ktk-strata-install.json"), JSON.stringify({ schema: 1, status: "ready", version: "0.2.17" }));
   await writeFile(path.join(bin, "python", "python.exe"), "fake-runtime");
+  await writeFile(path.join(bin, "strata.py"), "fake-entry");
   await writeFile(path.join(bin, "tools", "iq_pack.py"), "fake-official-pack-script");
   return { root, strata, bin, modelRoot: path.join(root, "KTK", "Models", "SC117-IQ3_XXS") };
 }

@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { lstat, mkdir, readFile, rm, stat, statfs, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, rm, statfs, writeFile } from "node:fs/promises";
 import path from "node:path";
 import lock from "./strata-runtime.lock.json" with { type: "json" };
 
@@ -26,6 +26,25 @@ export function strataInstallRoot(localAppData = process.env.LOCALAPPDATA) {
   if (typeof localAppData !== "string" || !path.win32.isAbsolute(localAppData) || !/^[a-z]:\\[^\\/]/i.test(localAppData)) fail("invalid_local_user_profile");
   if (/\\windows\\(?:serviceprofiles\\|system32\\config\\systemprofile(?:\\|$))/i.test(localAppData)) fail("strata_interactive_user_required");
   return path.win32.join(localAppData, "KTK", "Strata");
+}
+
+// The verified vendor installer creates terminal/current as a junction or
+// launcher and unpacks the signed build to the pinned version directory.
+export async function requireStrataTerminal(root) {
+  const terminal = path.join(root, "terminal");
+  const bin = path.join(terminal, lock.control_version);
+  const pythonDir = path.join(bin, "python");
+  for (const dir of [root, terminal, bin, pythonDir]) {
+    const info = await lstat(dir).catch(() => null);
+    if (!info?.isDirectory() || info.isSymbolicLink()) fail("strata_terminal_incomplete");
+  }
+  const python = path.join(pythonDir, "python.exe");
+  const entry = path.join(bin, "strata.py");
+  for (const file of [python, entry]) {
+    const info = await lstat(file).catch(() => null);
+    if (!info?.isFile() || info.isSymbolicLink() || info.size === 0) fail("strata_terminal_incomplete");
+  }
+  return { bin, python, entry };
 }
 
 export function strataInstallPlan(config = lock) {
@@ -75,17 +94,29 @@ const readState = async location => {
   try { return JSON.parse(await readFile(location, "utf8")); }
   catch { fail("strata_existing_install_unrecognized"); }
 };
-const regular = async file => {
-  try { return (await stat(file)).isFile(); } catch { return false; }
-};
 // Fixed error codes identify the failed step without returning vendor stderr,
 // local paths, command arguments or environment values to remote status APIs.
+function strataCommandFailure(stage, stderr) {
+  if (stage === "strata_terminal_install_failed" && typeof stderr === "string") {
+    if (stderr.includes("the release folder's signed feed could not be verified")) return "strata_terminal_feed_unverified";
+    if (stderr.includes("the archive could not be unpacked")) return "strata_terminal_unpack_failed";
+    if (stderr.includes("could not start. Check that this computer can open") || stderr.includes("the download stopped:")) {
+      return "strata_terminal_network_failed";
+    }
+    if (stderr.includes("does not match the release's checksum")) return "strata_terminal_checksum_failed";
+  }
+  return stage;
+}
+
 const safeCall = async (invoke, executable, args, env, cwd, timeout, failureCode) => {
+  let result;
   try {
-    const result = await invoke(executable, args, { env, cwd, windowsHide: true, shell: false, timeout, maxBuffer: 256 * 1024, encoding: "utf8" });
-    if (result?.exitCode && result.exitCode !== 0) fail(failureCode);
-    return result;
-  } catch { fail(failureCode); }
+    result = await invoke(executable, args, { env, cwd, windowsHide: true, shell: false, timeout, maxBuffer: 256 * 1024, encoding: "utf8" });
+  } catch (error) {
+    fail(strataCommandFailure(failureCode, error?.stderr));
+  }
+  if (result?.exitCode && result.exitCode !== 0) fail(strataCommandFailure(failureCode, result.stderr));
+  return result;
 };
 
 export function verifyStrataEngineInventory(stdout, config = lock) {
@@ -108,14 +139,12 @@ export async function installStrata({ ownerApproved = false, platform = process.
   const installRoot = root ?? strataInstallRoot(localAppData);
   if (typeof installRoot !== "string" || installRoot.length < 8 || !path.isAbsolute(installRoot)) fail("invalid_strata_install_root");
   const stateFile = path.join(installRoot, ROOT_MARKER);
-  const bin = path.join(installRoot, "terminal", "current");
-  const py = path.join(bin, "python", "python.exe");
-  const entry = path.join(bin, "strata.py");
   const rootStat = await lstat(installRoot).catch(error => error?.code === "ENOENT" ? null : fail("strata_install_root_unavailable"));
   if (rootStat) {
     if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) fail("strata_install_root_untrusted");
     const state = await readState(stateFile);
-    if (state.schema !== 1 || state.version !== config.app_version || state.status !== "ready" || !(await regular(py)) || !(await regular(entry))) fail("strata_existing_install_unrecognized");
+    if (state.schema !== 1 || state.version !== config.app_version || state.status !== "ready") fail("strata_existing_install_unrecognized");
+    await requireStrataTerminal(installRoot);
     if (onStage) await onStage("already_installed");
     return { status: "already_installed", version: config.app_version, engine: "previously_recorded_not_retested", location: installRoot };
   }
@@ -142,17 +171,18 @@ export async function installStrata({ ownerApproved = false, platform = process.
     const systemRoot = process.env.SystemRoot || "C:\\Windows";
     const env = {
       SystemRoot: systemRoot, WINDIR: systemRoot,
+      ComSpec: path.win32.join(systemRoot, "System32", "cmd.exe"), PATHEXT: ".COM;.EXE;.BAT;.CMD",
       PATH: `${path.win32.join(systemRoot, "System32")};${systemRoot}`,
       LOCALAPPDATA: localAppData ?? "", USERPROFILE: process.env.USERPROFILE ?? "",
       TEMP: process.env.TEMP ?? "", TMP: process.env.TMP ?? "",
       PROCESSOR_ARCHITECTURE: "AMD64", PSModulePath: process.env.PSModulePath ?? "",
       STRATA_DATA_DIR: installRoot, STRATA_NO_PATH: "1", STRATA_FEED: config.feed,
-      PYTHONNOUSERSITE: "1", PYTHONHOME: "", PYTHONPATH: "",
+      PYTHONUTF8: "1", PYTHONNOUSERSITE: "1", PYTHONHOME: "", PYTHONPATH: "",
     };
     const ps = path.win32.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
     if (onStage) await onStage("installing_terminal");
     await safeCall(invoke, ps, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath], env, installRoot, 900000, "strata_terminal_install_failed");
-    if (!(await regular(py)) || !(await regular(entry))) fail("strata_terminal_incomplete");
+    const { bin, python: py, entry } = await requireStrataTerminal(installRoot);
     const pythonEnv = { ...env, STRATA_HOME: path.join(installRoot, "home") };
     const version = await safeCall(invoke, py, [entry, "--version"], pythonEnv, bin, 30000, "strata_version_query_failed");
     if (typeof version?.stdout !== "string" || !/\b0\.2\.17\b/.test(version.stdout)) fail("strata_version_mismatch");
