@@ -13,7 +13,7 @@ const ID = /^[a-f0-9]{32}$/;
 // state-file credentials, arbitrary paths, process controls or model commands.
 export const runtimeEvidencePowerShell = String.raw`
 function Read-KTKRuntimeEvidence([string]$LocalRoot) {
-  $out=@{state='unknown';state_record='unknown';host_log='unknown';host_log_bytes=$null;host_log_at=$null;server_log='unknown';server_log_bytes=$null;server_log_at=$null;findings=@();port_listening=$null;failure_stage=$null;failure_code=$null}
+  $out=@{state='unknown';state_record='unknown';host_log='unknown';host_log_bytes=$null;host_log_at=$null;host_python_exception='unknown';server_log='unknown';server_log_bytes=$null;server_log_at=$null;server_python_exception='unknown';findings=@();port_listening=$null;failure_stage=$null;failure_code=$null}
   $evidenceStage='directories'
   try {
     $base=Join-Path $LocalRoot 'Strata';$dir=Join-Path $base 'runtime'
@@ -32,9 +32,25 @@ function Read-KTKRuntimeEvidence([string]$LocalRoot) {
       $out.state_record='present'
       # Deliberately do not open this file: it contains runtime credentials.
     }
+    # Only fixed, public exception-class names may leave this machine. Never
+    # return the exception message, stack frame, path or arbitrary class name.
+    $pythonClasses=@{
+      AssertionError='assertion_error';AttributeError='attribute_error';CalledProcessError='called_process_error'
+      ConnectionError='connection_error';EngineDied='engine_died';Exception='exception'
+      ExceptionGroup='exception_group';FileNotFoundError='file_not_found_error';HTTPException='http_exception'
+      ImportError='import_error';IndentationError='indentation_error';IndexError='index_error'
+      KeyError='key_error';LookupError='lookup_error';MemoryError='memory_error'
+      ModuleNotFoundError='module_not_found_error';NameError='name_error';NotImplementedError='not_implemented_error'
+      OSError='os_error';PermissionError='permission_error';RecursionError='recursion_error'
+      RuntimeError='runtime_error';SyntaxError='syntax_error';SystemExit='system_exit'
+      TabError='tab_error';TimeoutError='timeout_error';TimeoutExpired='timeout_expired'
+      TypeError='type_error';UnboundLocalError='unbound_local_error';UnicodeDecodeError='unicode_decode_error'
+      UnicodeEncodeError='unicode_encode_error';UnicodeError='unicode_error';ValidationError='validation_error'
+      ValueError='value_error';VisionNoRoom='vision_no_room'
+    }
     foreach($kind in @('host','server')) {
     $evidenceStage=$kind+'_metadata'
-    $log=Join-Path $dir ('ktk-sc117-iq3xxs.'+$kind+'.log');$out[$kind+'_log']='absent'
+    $log=Join-Path $dir ('ktk-sc117-iq3xxs.'+$kind+'.log');$out[$kind+'_log']='absent';$out[$kind+'_python_exception']='none'
     if(Test-Path -LiteralPath $log){
       $item=Get-Item -LiteralPath $log -Force -ErrorAction Stop
       if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'untrusted'}
@@ -74,11 +90,24 @@ function Read-KTKRuntimeEvidence([string]$LocalRoot) {
       }
       $evidenceStage=$kind+'_patterns'
       $out.findings=@(@($out.findings)+@($patterns.Keys | Where-Object {[regex]::IsMatch($tail,$patterns[$_],[Text.RegularExpressions.RegexOptions]::IgnoreCase,[TimeSpan]::FromMilliseconds(100))}) | Sort-Object -Unique)
+      # A chained Python traceback may have several exception lines. Inspect
+      # only the last traceback and retain its last whitelisted class.
+      $trace=[regex]::Matches($tail,'Traceback [(]most recent call last[)]',[Text.RegularExpressions.RegexOptions]::None,[TimeSpan]::FromMilliseconds(100))
+      if($trace.Count -gt 0){
+        $out[$kind+'_python_exception']='unclassified'
+        $last=$tail.Substring($trace[$trace.Count-1].Index)
+        $exceptionLines=[regex]::Matches($last,'(?m)^(?:[A-Za-z_][A-Za-z_0-9]*[.]){0,2}([A-Za-z_][A-Za-z_0-9]*)[ \t]*(?::[^\r\n]*|)$',[Text.RegularExpressions.RegexOptions]::None,[TimeSpan]::FromMilliseconds(100))
+        foreach($line in $exceptionLines){
+          $candidate=$line.Groups[1].Value
+          if($pythonClasses.ContainsKey($candidate)){$out[$kind+'_python_exception']=$pythonClasses[$candidate]}
+        }
+      }
       $tail=$null
     }
     }
   } catch {
     $out.state=$(if($_.Exception.Message -ceq 'runtime_absent'){'absent'}else{'unavailable'});$out.findings=@()
+    $out.host_python_exception='unknown';$out.server_python_exception='unknown'
     $out.failure_stage=$evidenceStage;$exception=$_.Exception
     if($exception.InnerException){$exception=$exception.InnerException}
     $out.failure_code=$(if($_.Exception.Message -ceq 'untrusted'){'untrusted_path'}elseif($exception -is [UnauthorizedAccessException]){'access_denied'}elseif($exception -is [IO.IOException]){'io_error'}else{'query_failed'})
@@ -94,13 +123,21 @@ const EVIDENCE_FINDINGS = new Set(["strata_module_missing", "python_dependency_m
   "python_attribute_error", "python_type_error", "python_value_error", "python_runtime_error", "python_os_error", "python_key_error", "python_assertion_error",
   "required_file_missing", "access_denied", "windows_dll_missing", "windows_dll_entry_missing", "windows_bad_image", "windows_access_violation", "cpu_instruction_unsupported", "cuda_out_of_memory", "cuda_driver_incompatible", "port_in_use",
   "cli_arguments_rejected", "parent_exit_cleanup"]);
+const PYTHON_EXCEPTION_CLASSES = new Set(["none", "unknown", "unclassified", "assertion_error", "attribute_error", "called_process_error",
+  "connection_error", "engine_died", "exception", "exception_group", "file_not_found_error", "http_exception", "import_error",
+  "indentation_error", "index_error", "key_error", "lookup_error", "memory_error", "module_not_found_error", "name_error",
+  "not_implemented_error", "os_error", "permission_error", "recursion_error", "runtime_error", "syntax_error", "system_exit",
+  "tab_error", "timeout_error", "timeout_expired", "type_error", "unbound_local_error", "unicode_decode_error",
+  "unicode_encode_error", "unicode_error", "validation_error", "value_error", "vision_no_room"]);
 export function normalizeRuntimeEvidence(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const state = item => ["unknown", "observed", "absent", "present", "unavailable"].includes(item) ? item : "unknown";
+  const pythonException = value => PYTHON_EXCEPTION_CLASSES.has(value) ? value : "unknown";
   return { state: state(value.state), state_record: state(value.state_record), host_log: state(value.host_log),
+    host_python_exception: pythonException(value.host_python_exception),
     host_log_bytes: Number.isSafeInteger(value.host_log_bytes) && value.host_log_bytes >= 0 ? value.host_log_bytes : null,
     host_log_at: typeof value.host_log_at === "string" && /^\d{4}-\d{2}-\d{2}T[0-9:.]+Z$/.test(value.host_log_at) && Number.isFinite(Date.parse(value.host_log_at)) ? value.host_log_at : null,
-    server_log: state(value.server_log),
+    server_log: state(value.server_log), server_python_exception: pythonException(value.server_python_exception),
     server_log_bytes: Number.isSafeInteger(value.server_log_bytes) && value.server_log_bytes >= 0 ? value.server_log_bytes : null,
     server_log_at: typeof value.server_log_at === "string" && /^\d{4}-\d{2}-\d{2}T[0-9:.]+Z$/.test(value.server_log_at) && Number.isFinite(Date.parse(value.server_log_at)) ? value.server_log_at : null,
     failure_stage: ["directories", "state_metadata", "host_metadata", "host_read", "host_patterns", "server_metadata", "server_read", "server_patterns"].includes(value.failure_stage) ? value.failure_stage : null,
