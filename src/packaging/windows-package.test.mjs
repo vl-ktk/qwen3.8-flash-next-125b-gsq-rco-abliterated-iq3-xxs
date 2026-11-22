@@ -20,7 +20,7 @@ async function fixture(t) {
   await mkdir(path.join(sourceRoot, "src/windows"), { recursive: true });
   await mkdir(path.join(sourceRoot, "scripts"), { recursive: true });
   await mkdir(path.join(sourceRoot, "config"), { recursive: true });
-  for (const name of ["admin-cli", "administration", "device-identity", "device-bootstrap", "device-enrollment", "device-selftest", "device-revocation", "emergency-lock", "main", "mcp-server", "model-preflight", "pc-diagnostics", "pc-maintenance", "pc-updater-staging", "monitoring", "origin-auth", "windows-tools", "strata-installer", "sc117-model", "sc117-inference", "sc117-lifecycle", "local-chat", "local-chat-ui", "local-ai-setup", "local-ai-remote", "remote-update"]) {
+  for (const name of ["admin-cli", "administration", "device-identity", "device-bootstrap", "device-enrollment", "device-selftest", "device-revocation", "emergency-lock", "main", "mcp-server", "model-preflight", "pc-diagnostics", "pc-maintenance", "pc-updater-staging", "monitoring", "origin-auth", "windows-tools", "strata-installer", "sc117-model", "sc117-inference", "sc117-lifecycle", "local-chat", "local-chat-ui", "local-ai-setup", "local-ai-remote", "local-ai-acceptance-remote", "sc117-acceptance", "remote-update"]) {
     await writeFile(path.join(sourceRoot, `src/windows/${name}.mjs`), `export const ${name.replace(/-/g, "_")} = true;\n`);
   }
   await writeFile(path.join(sourceRoot, "src/windows/strata-runtime.lock.json"), '{}\n');
@@ -45,6 +45,8 @@ async function fixture(t) {
   await writeFile(path.join(sourceRoot, "scripts/Install-KTKUserUpdater.ps1"), "# user task registration\n");
   await writeFile(path.join(sourceRoot, "scripts/Run-KTKUserUpdate.mjs"), "export const userUpdater = true;\n");
   await writeFile(path.join(sourceRoot, "scripts/Run-KTKLocalAIJob.mjs"), "export const localAiUserJob = true;\n");
+  await writeFile(path.join(sourceRoot, "scripts/Run-KTKCUDAAcceptance.mjs"), "export const explicitAcceptance = true;\n");
+  await writeFile(path.join(sourceRoot, "scripts/Register-KTKCUDAAcceptance.ps1"), "# demand-only limited-user task, no execution\n");
   await writeFile(path.join(sourceRoot, "scripts/Apply-KTKUnifiedRelease.ps1"), "# fixed verified release transaction\n");
   await writeFile(path.join(sourceRoot, "scripts/Sync-KTKUserRunner.ps1"), "# fixed task runner sync\n");
   await writeFile(path.join(sourceRoot, "scripts/Run-KTKRemoteUpdate.ps1"), "# fixed privileged update\n");
@@ -83,7 +85,7 @@ async function fixture(t) {
 test("step 15 payload is reproducible, manifest-verified, without secrets or install actions", async t => {
   const f = await fixture(t);
   const result = await buildWindowsPackage(f);
-  assert.equal(result.fileCount, 70);
+  assert.equal(result.fileCount, 74);
   assert.equal(result.manifest.ready_for_installation, false);
   assert.equal(result.manifest.source_commit, f.sourceSha);
   assert.equal(result.manifest.target, "windows-x64");
@@ -93,7 +95,11 @@ test("step 15 payload is reproducible, manifest-verified, without secrets or ins
   assert.equal(result.sha256, await sha256File(f.outFile));
   assert.equal((await readFile(f.outFile + ".sha256", "utf8")).trim(), `${result.sha256}  ${path.basename(f.outFile)}`);
   const zipFiles = (await run("unzip", ["-Z1", f.outFile])).stdout.trim().split("\n");
-  assert.equal(zipFiles.length, 70);
+  assert.equal(zipFiles.length, 74);
+  for (const file of ["Run-KTKCUDAAcceptance.mjs", "Register-KTKCUDAAcceptance.ps1", "runtime/local-ai-acceptance-remote.mjs", "runtime/sc117-acceptance.mjs"]) {
+    assert.ok(zipFiles.includes(file));
+    assert.ok(result.manifest.files.some(item => item.path === file));
+  }
   assert.equal(zipFiles.includes("runtime/main.mjs"), true);
   assert.equal(zipFiles.includes("runtime/model-preflight.mjs"), true);
   assert.equal(zipFiles.includes("runtime/pc-diagnostics.mjs"), true);
