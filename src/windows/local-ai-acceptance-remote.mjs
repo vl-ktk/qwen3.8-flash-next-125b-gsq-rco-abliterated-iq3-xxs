@@ -198,6 +198,87 @@ const PYTHON_EXCEPTION_CLASSES = new Set(["none", "unknown", "unclassified", "as
   "strata_responses_error", "strata_server_stopping", "strata_session_refused", "strata_signature_error",
   "strata_start_failed", "strata_structured_output_error", "strata_template_request_error", "strata_transfer_error",
   "strata_transport_error", "strata_unavailable", "strata_unreachable", "strata_unsafe_archive", "strata_update_error"]);
+
+// Only the original-user diagnostic reads this fixed KTK-owned engine log.
+// No content, paths, prompts, arbitrary argument values or credentials leave
+// the helper. The root comes from validateSc117InferenceReady, never MCP input.
+const NATIVE_ARGUMENTS = new Set(["--serve", "--pack", "--native", "--ple-gguf", "--mtp", "--spec", "--prefill",
+  "--resident-budget-gib", "--vram-reserve-mib", "--max-context", "--batch", "--batch-groups", "--parallel", "--slots",
+  "--max-tokens", "--min-tokens", "--tail-role-token", "--draft", "--draft-conf", "--vision", "--layer-split",
+  "--split-skip-if-fits", "--vram-elastic", "--vram-segment-mib", "--draft-costs", "--draft-costs-key", "--peer-device",
+  "--shared-expert-arena", "--batch-telemetry", "--session-save-reclaim", "--slot-save-path"]);
+const NATIVE_FINDINGS = new Set(["arguments_rejected", "serve_window_required", "native_iq_window_required", "sampling_resource_invalid",
+  "native_source_rejected", "native_ple_required", "native_head_rejected", "native_pack_mismatch", "cpu_avx2_required",
+  "cpu_avx512_required", "gpu_device_unavailable", "cuda_api_failed", "cuda_out_of_memory", "windows_commit_limit",
+  "draft_head_does_not_fit", "pack_load_failed", "model_family_unsupported"]);
+export const nativeEvidencePowerShell = String.raw`
+function Read-KTKNativeEvidence([string]$ModelRoot) {
+  $out=@{state='unknown';log_bytes=$null;log_at=$null;launch_observed=$false;spec=$null;prefill=$null;unknown_argument='none';findings=@()}
+  try {
+    if(-not $ModelRoot -or -not [IO.Path]::IsPathRooted($ModelRoot)){return $out}
+    $dir=Join-Path $ModelRoot 'ktk-runtime'
+    foreach($folder in @($ModelRoot,$dir)){
+      $item=Get-Item -LiteralPath $folder -Force -ErrorAction Stop
+      if(-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'untrusted'}
+    }
+    $file=Join-Path $dir 'strata.log';$out.state='absent'
+    if(-not(Test-Path -LiteralPath $file)){return $out}
+    $item=Get-Item -LiteralPath $file -Force -ErrorAction Stop
+    if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'untrusted'}
+    $out.state='observed';$out.log_bytes=[long]$item.Length;$out.log_at=$item.LastWriteTimeUtc.ToString('o')
+    $stream=[IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    try {$count=[int][Math]::Min(65536,$stream.Length);$text=''
+      if($count -gt 0){$buffer=New-Object byte[] $count;$null=$stream.Seek(-$count,[IO.SeekOrigin]::End);$read=$stream.Read($buffer,0,$count);$text=[Text.Encoding]::UTF8.GetString($buffer,0,$read)}
+    } finally {$stream.Dispose()}
+    $text=[regex]::Replace($text,'\r\n?',[string][char]10)
+    $starts=[regex]::Matches($text,'(?m)^\[strata\] [^\r\n]{1,80} engine started: ',[Text.RegularExpressions.RegexOptions]::None,[TimeSpan]::FromMilliseconds(100))
+    if($starts.Count -gt 0){$text=$text.Substring($starts[$starts.Count-1].Index);$out.launch_observed=$true
+      $launch=($text -split [char]10,2)[0]
+      foreach($key in @('spec','prefill')){
+        $m=[regex]::Match($launch,'(?:^| )--'+$key+' ([0-9]{1,5})(?: |$)',[Text.RegularExpressions.RegexOptions]::None,[TimeSpan]::FromMilliseconds(100))
+        if($m.Success){$out[$key]=[int]$m.Groups[1].Value}
+      }
+    }
+    $patterns=@{
+      arguments_rejected='(?m)^unknown argument: '
+      serve_window_required='strata serve: needs --spec T and --prefill CHUNK'
+      native_iq_window_required='is a native [(]IQ[)] pack: it needs --native SHARD1, --spec T'
+      sampling_resource_invalid='strata generate: invalid sampling or resource parameter'
+      native_source_rejected='(?m)^strata generate: --native [^\r\n]{1,2048}: '
+      native_ple_required='--native requires --ple-gguf|--native-ple-key requires PLE'
+      native_head_rejected='(?m)^strata generate: --native-head-gguf [^\r\n]{1,2048}: '
+      native_pack_mismatch='native_experts[.]txt does not match the model'
+      cpu_avx2_required='this CPU[^\r\n]{0,256}does not (?:have|support) AVX2|this engine needs AVX2'
+      cpu_avx512_required='this CPU[^\r\n]{0,256}does not have AVX-512|requires AVX-512'
+      gpu_device_unavailable='no CUDA device|no CUDA-capable device|no such visible device'
+      cuda_api_failed='CUDA error:|CUDA failure:|cudaSetDevice failed:'
+      cuda_out_of_memory='CUDA_ERROR_OUT_OF_MEMORY|cudaErrorMemoryAllocation|out of memory'
+      windows_commit_limit='Windows could promise only [0-9.]+ GiB more memory'
+      draft_head_does_not_fit='the draft head does not fit'
+      pack_load_failed='cannot open [^\r\n]{0,512}(?:index[.]txt|native_experts[.]txt|dense[.]bin)'
+      model_family_unsupported='model family [^\r\n]{0,128}not supported|no engine path for'
+    }
+    $out.findings=@($patterns.Keys|Where-Object {[regex]::IsMatch($text,$patterns[$_],[Text.RegularExpressions.RegexOptions]::IgnoreCase,[TimeSpan]::FromMilliseconds(100))}|Sort-Object)
+    $bad=[regex]::Matches($text,'(?m)^unknown argument: (--[a-z][a-z0-9-]{0,63})(?:\s|$)',[Text.RegularExpressions.RegexOptions]::None,[TimeSpan]::FromMilliseconds(100))
+    if($bad.Count -gt 0){$out.unknown_argument='unclassified';$flag=$bad[$bad.Count-1].Groups[1].Value
+      $known=@(NATIVE_ARGUMENT_ALLOWLIST)
+      if($flag -cin $known){$out.unknown_argument=$flag}
+    }
+    $text=$null;return $out
+  } catch {$out.state='unavailable';$out.findings=@();$out.unknown_argument='unknown';return $out}
+}`.replace("NATIVE_ARGUMENT_ALLOWLIST", [...NATIVE_ARGUMENTS].map(x => "'" + x + "'").join(","));
+
+function normalizeNativeEvidence(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  return { state: ["unknown", "observed", "absent", "unavailable"].includes(value.state) ? value.state : "unknown",
+    log_bytes: Number.isSafeInteger(value.log_bytes) && value.log_bytes >= 0 ? value.log_bytes : null,
+    log_at: typeof value.log_at === "string" && /^\d{4}-\d{2}-\d{2}T[0-9:.]+Z$/.test(value.log_at) && Number.isFinite(Date.parse(value.log_at)) ? value.log_at : null,
+    launch_observed: value.launch_observed === true,
+    spec: Number.isInteger(value.spec) && value.spec >= 0 && value.spec <= 99999 ? value.spec : null,
+    prefill: Number.isInteger(value.prefill) && value.prefill >= 0 && value.prefill <= 99999 ? value.prefill : null,
+    unknown_argument: NATIVE_ARGUMENTS.has(value.unknown_argument) || ["none", "unknown", "unclassified"].includes(value.unknown_argument) ? value.unknown_argument : "unknown",
+    findings: Array.isArray(value.findings) ? [...new Set(value.findings.filter(x => NATIVE_FINDINGS.has(x)))].slice(0, 16) : [] };
+}
 export function normalizeRuntimeEvidence(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const state = item => ["unknown", "observed", "absent", "present", "unavailable"].includes(item) ? item : "unknown";
@@ -220,6 +301,7 @@ export function normalizeRuntimeEvidence(value) {
     failure_code: ["untrusted_path", "access_denied", "io_error", "query_failed"].includes(value.failure_code) ? value.failure_code : null,
     findings: Array.isArray(value.findings) ? [...new Set(value.findings.filter(x => EVIDENCE_FINDINGS.has(x)))].slice(0, 16) : [],
     port_listening: typeof value.port_listening === "boolean" ? value.port_listening : null,
+    native_engine: normalizeNativeEvidence(value.native_engine),
     runtime_stopped_verified: false, note: "Fixed log signatures and file/port observations only; no state credentials or raw logs read out." };
 }
 
@@ -280,7 +362,9 @@ export async function readOriginalUserRuntimeDiagnostics({ localAppData = proces
   }
   let evidence = null;
   try {
-    const script = runtimeEvidencePowerShell + "\n\nRead-KTKRuntimeEvidence '" + localAppData.replaceAll("'", "''") + "' | ConvertTo-Json -Depth 5 -Compress\n\n";
+    const quote = value => "'" + String(value ?? "").replaceAll("'", "''") + "'";
+    const script = runtimeEvidencePowerShell + "\n\n" + nativeEvidencePowerShell + "\n\n$evidence=Read-KTKRuntimeEvidence " + quote(localAppData) +
+      "\n$evidence.native_engine=Read-KTKNativeEvidence " + quote(prepared.modelRoot) + "\n$evidence | ConvertTo-Json -Depth 5 -Compress\n\n";
     const ps = path.win32.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
     const result = await invokeCommand(ps, ["-NoProfile", "-NonInteractive", "-Command", "-"],
       { input: script, shell: false, windowsHide: true, timeout: 10000, maxBuffer: 8192, encoding: "utf8" });
