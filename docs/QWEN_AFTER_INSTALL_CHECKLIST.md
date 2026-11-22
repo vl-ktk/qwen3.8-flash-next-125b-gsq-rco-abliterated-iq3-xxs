@@ -38,7 +38,8 @@
 - [x] Возобновление 20:35 UTC: main/ПК сверены, ALEX .52, новый no-inference diagnostic fb5e513…: runtime_status=stopped, serve_plan/components_verify=ok. Инструмент доступен в этом чате.
 - [x] Воспроизведён CRLF-дефект exception parser .52 на настоящем PS5.1; исправление .53 и regression PASS.
 - [x] .53/#128: Windows 6/6, Edge, release 3/3, exact ZIP/source/72 files проверены; ALEX MCP/user helper/Updater .53, Worker53. Diagnostic e59c23… указывает strata_server:924 — pinned source raises EngineDied при выходе native engine до READY.
-- [ ] .54: исправить parser qualified EngineDied (3 prefixes), получить bounded numeric native exit и fixed failure hints. Native PS5.1 regression/36 targeted tests PASS; выполнить Windows/Edge/release/install и повторную original-user диагностику без старта GPU.
+- [x] .54/#129: Windows6/6, Edge/release3/3, exact ZIP/72files; ALEX .54, Worker54. Original-user diagnostic 2be5d0…: engine_died, strata_server:924, engine exit2.
+- [ ] .55: обязательные native IQ параметры --spec2/--prefill256, явный MTP, stopped+exact-template migration с rollback backup; CI/release/hash/install → no-GPU old-log signature → fresh owner-confirmed CUDA acceptance.
 - [ ] NVIDIA exit255 и pending reboot учитывать как metadata, не считать доказанной причиной/обязательным reboot. Драйвер/Windows не менять без конкретного основания и отдельного разрешения.
 - [ ] По фактам устранить startup failure, затем новый отдельно подтверждённый настоящий CUDA-ответ и остановка.
 - [ ] Подтвердить два настоящих локальных HTTP-цикла панели: загрузка → вопрос → непустой ответ → выгрузка → повтор. Сохранить actual answers, время, stopped, доступную RAM/VRAM telemetry.

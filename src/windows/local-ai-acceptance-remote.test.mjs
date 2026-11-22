@@ -219,9 +219,10 @@ test("native PowerShell reads only fixed bounded log signatures and state-file m
     assert.doesNotMatch(JSON.stringify(strata), /PRIVATE_|EngineStarting/);
 
     for (const token of ['0xC0000142', '-1073741502', '3221225794', '1']) {
-      await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.server.log"), 'Traceback (most recent call last):\r\n  File "C:\\Users\\PRIVATE_OWNER\\serve\\server.py", line 924\r\nserve.server_parts.engines.EngineDied: PRIVATE_MESSAGE\r\nthe engine process ended: exit code ' + token + ': PRIVATE_DETAIL\r\n');
+      await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.server.log"), 'Traceback (most recent call last):\r\n  File "C:\\Users\\PRIVATE_OWNER\\serve\\server.py", line 924\r\nserve.server_parts.engines.EngineDied: PRIVATE_MESSAGE\r\nthe engine process ended: exit code ' + token + ': PRIVATE_DETAIL\r\n  strata generate: PRIVATE_PATH is a native (IQ) pack: it needs --native SHARD1, --spec T (T >= 2) and --prefill CHUNK\r\n');
       const rawExit = JSON.parse((await invokeDiagnosticProcess(ps, ["-NoProfile", "-NonInteractive", "-Command", "-"], { input: script + "\n\n", windowsHide: true, timeout: 10000, maxBuffer: 8192 })).stdout.trim());
       assert.equal(rawExit.server_python_exception, "engine_died");
+      assert.ok(rawExit.findings.includes("native_iq_window_required"));
       assert.equal(rawExit.server_engine_exit_code, token === '1' ? 1 : 0xc0000142);
       assert.equal(rawExit.server_python_frame, "strata_server");
       assert.doesNotMatch(JSON.stringify(rawExit), /PRIVATE_|EngineDied/);

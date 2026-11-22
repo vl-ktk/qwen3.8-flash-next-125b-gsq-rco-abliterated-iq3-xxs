@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import modelLock from "./sc117-model.lock.json" with { type: "json" };
 import { findSc117ReadyRoot, sc117InferencePlan, sc117ResourceBudget,
-  sc117ServeConfig, strataCommand, testSc117Inference, validateSc117InferenceReady } from "./sc117-inference.mjs";
+  sc117ServeConfig, saveSc117OwnedConfig, strataCommand, testSc117Inference, validateSc117InferenceReady } from "./sc117-inference.mjs";
 
 const id1 = "a".repeat(32), id2 = "b".repeat(32);
 const report = (fields = {}) => ({ stdout: JSON.stringify({ schema_version: 1, ok: true, ...fields }) });
@@ -46,6 +46,9 @@ test("Block D --plan is read-only, loopback, offline and bounded", () => {
   assert.match(cfg.args[cfg.args.indexOf("--ple-gguf") + 1], /00002-of-00002\.gguf$/);
   assert.equal(cfg.model_name, "ktk-sc117-iq3xxs");
   assert.equal(cfg.args.includes("--mtp"), true);
+  assert.equal(cfg.args[cfg.args.indexOf("--spec") + 1], "2");
+  assert.equal(cfg.args[cfg.args.indexOf("--prefill") + 1], "256");
+  assert.equal(cfg.drafting, "mtp");
 });
 
 test("memory budget retains RAM headroom even on smaller systems", () => {
@@ -168,6 +171,7 @@ test("unknown previous profile is never overwritten or started", async t => {
   const f = await fixture(t), mock = runtimeMock({ existing: true });
   await assert.rejects(testSc117Inference({ ...f, approved: true, platform: "win32", arch: "x64", memoryBytes: 64 * 2 ** 30, ...mock }), /existing_profile_unrecognized/);
   assert.equal(mock.calls.some(c => c.words[1] === "start"), false);
+  await assert.rejects(readFile(path.join(f.modelRoot, "ktk-runtime", "run-config.json")), /ENOENT/);
 });
 
 test("existing active runtime refuses to start or alter its profile", async t => {
@@ -193,4 +197,27 @@ test("Strata response must be valid JSON and indicate success", async () => {
   await assert.rejects(run(async () => ({ stdout: "oops" })), /invalid_response/);
   await assert.rejects(run(async () => report({ ok: false })), /command_rejected/);
   await assert.rejects(run(async () => { throw Error("failed"); }), /command_failed/);
+});
+
+test("exact legacy native config migrates only explicitly, preserving rollback and refusing edits", async t => {
+  const f = await fixture(t), dir = path.join(f.modelRoot, "ktk-runtime");
+  const config = sc117ServeConfig(f.modelRoot, 64 * 2 ** 30);
+  const legacy = { ...config, args: config.args.filter((_arg, index, args) =>
+    !["--spec", "--prefill"].includes(args[index]) && !["--spec", "--prefill"].includes(args[index - 1])) };
+  delete legacy.drafting;
+  const prior = JSON.stringify(legacy, null, 2) + "\n";
+  await mkdir(dir);const target = path.join(dir, "run-config.json");await writeFile(target, prior);
+  await assert.rejects(saveSc117OwnedConfig(dir, config), /runtime_config_modified/);
+  assert.equal(await readFile(target, "utf8"), prior);
+  await saveSc117OwnedConfig(dir, config, { migrateLegacy: true });
+  assert.equal(await readFile(path.join(dir, "run-config.pre-native-window.json"), "utf8"), prior);
+  assert.deepEqual(JSON.parse(await readFile(target, "utf8")), config);
+  await saveSc117OwnedConfig(dir, config, { migrateLegacy: true });
+  await writeFile(target, prior + " ");
+  await assert.rejects(saveSc117OwnedConfig(dir, config, { migrateLegacy: true }), /runtime_config_modified/);
+  assert.equal(await readFile(target, "utf8"), prior + " ");
+  await writeFile(target, prior);
+  await writeFile(path.join(dir, "run-config.pre-native-window.json"), "foreign backup");
+  await assert.rejects(saveSc117OwnedConfig(dir, config, { migrateLegacy: true }), /backup_modified/);
+  assert.equal(await readFile(target, "utf8"), prior);
 });

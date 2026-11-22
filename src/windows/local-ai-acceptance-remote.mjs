@@ -127,6 +127,7 @@ function Read-KTKRuntimeEvidence([string]$LocalRoot) {
         cuda_driver_incompatible='CUDA driver version is insufficient|unsupported display driver|cudaErrorInsufficientDriver'
         windows_commit_limit='Windows could promise only [0-9.]+ GiB more memory'
         draft_head_does_not_fit='the draft head does not fit'
+        native_iq_window_required='is a native [(]IQ[)] pack: it needs --native SHARD1, --spec T'
         port_in_use='address already in use|port .* (?:in use|busy)'
         cli_arguments_rejected='unrecognized arguments|the following arguments are required'
         parent_exit_cleanup='is gone: stopping the server and leaving'
@@ -179,7 +180,7 @@ function Read-KTKRuntimeEvidence([string]$LocalRoot) {
 const EVIDENCE_FINDINGS = new Set(["strata_module_missing", "python_dependency_missing", "python_import_failed", "python_traceback",
   "python_attribute_error", "python_type_error", "python_value_error", "python_runtime_error", "python_os_error", "python_key_error", "python_assertion_error",
   "required_file_missing", "access_denied", "windows_dll_missing", "windows_dll_entry_missing", "windows_bad_image", "windows_access_violation", "cpu_instruction_unsupported", "cuda_out_of_memory", "cuda_driver_incompatible", "port_in_use",
-  "windows_dll_initialization_failed", "windows_commit_limit", "draft_head_does_not_fit", "cli_arguments_rejected", "parent_exit_cleanup"]);
+  "windows_dll_initialization_failed", "windows_commit_limit", "draft_head_does_not_fit", "native_iq_window_required", "cli_arguments_rejected", "parent_exit_cleanup"]);
 const PYTHON_EXCEPTION_CLASSES = new Set(["none", "unknown", "unclassified", "assertion_error", "attribute_error", "called_process_error",
   "connection_error", "engine_died", "exception", "exception_group", "file_not_found_error", "http_exception", "import_error",
   "indentation_error", "index_error", "key_error", "lookup_error", "memory_error", "module_not_found_error", "name_error",
