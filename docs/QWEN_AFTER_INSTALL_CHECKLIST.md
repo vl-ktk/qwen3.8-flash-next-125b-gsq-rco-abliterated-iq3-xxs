@@ -18,9 +18,9 @@
 
 ## Следующие действия по порядку
 
-- [ ] Windows/Edge CI .47 → сверить exact head → слить/выпустить по данному владельцем разрешению продолжать необходимые выкладки. Проверить ZIP/source/все файлы; сохранить rollback .46/v46.
-- [ ] Установить .47 только при Ready/закрытой панели, подтвердить user_runner_synced и resident reader. Не запускать repair/модель обновлением.
-- [ ] Получить свежий acceptance-план и точную одноразовую owner-фразу. Старый запрос не переигрывать. Отдельная задача использует исходный SID и Limited token, общий setup lock, потребление запроса до GPU.
+- [x] .47 из #115: Windows 6/6, Edge и release 3/3 SUCCESS; exact head/source и ZIP/72 файла проверены, Worker v47 активен. Rollback .46/v46 сохранён.
+- [x] ALEX подтвердил .47 MCP updated, user_runner_synced и resident Updater upgraded; модель/repair обновлением не запускались.
+- [x] Владелец передал новую одноразовую фразу. Попытка 99444684e8fbe508500bf3f53b24a130, 15:52:01 UTC: Running/rehashing_six_pinned_assets с matching report. Исходный SID/Limited gate пройден; queued/rehash не считать GPU-успехом.
 - [ ] Подтвердить fresh rehash всех шести файлов, signed CUDA engine 0.1.63 cuda12/13, настоящий первичный CUDA-ответ и остановку своего runtime.
 - [ ] Подтвердить два настоящих локальных HTTP-цикла панели: загрузка → вопрос → непустой ответ → выгрузка → повтор. Сохранить actual answers, время, stopped, доступную RAM/VRAM telemetry.
 - [ ] Независимо проверить завершение своего runtime после теста. Исторический user-task report остаётся independent_verification:false и сам не доказывает текущее состояние GPU.
