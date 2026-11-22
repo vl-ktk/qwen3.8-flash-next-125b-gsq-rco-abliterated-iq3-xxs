@@ -1,5 +1,18 @@
 # HANDOFF — KTK Qwen Windows Local AI — 2026-11-22
 
+## ALEX: 0.18.46 подтверждена; ранний сбой CUDA-приёмки и кандидат 0.18.47
+
+- PR #114 слит с точным head c0f1013b71a8c8fb01440544e9944f642af43c9d; release source **fb73a4714abad45e97adff573343770119340981**. Windows CI 45038406024 **6/6 SUCCESS**, Edge 45038405933 SUCCESS; release 45038813309 **3/3 SUCCESS**. Нативный SCM smoke проверил текущую manifest-версию.
+- Независимо проверены внешний ZIP 0.18.46 **d95ac630069d47d87ec1ab7ca729899a675dd79c6aa9c53243f968f460380e85**, вложенный **0355041a1a51b5bf985de3e2c75ed2053bcce39ff738736de93069c508038ddf**, все 72 файла, source/version.
+- Worker **v46** 72857a0b-32ef-4dcd-9ddd-4fd7f9fdcb08, deployment **bd7a30b2-1cbc-4c86-862c-c6fe62fcbdfe**, 100%. Ровно каталог 0.18.24 → 0.18.46; шесть остальных bindings идентичны. Deployed worker.js SHA-256 fbf138915f540c278dca08abc9671b673feefc8f1674609612f22dfcc5afb2e6, код идентичен v45.
+- ALEX: update receipt **updated 0.18.46, 15:36:18.748Z**; resident Updater receipt **upgraded 0.18.46, 15:36:22.0225327Z**. Три службы Running/Automatic. User sync явно updater_upgrade_only; исходный repair не перезапущен, его успешный отчёт 15:20:20 сохранён. Пользовательские chat/helper остаются .45.
+- Найден точный private USER plugin plugin_asdk_app_6b019c8191b48191905438d3e92db373 через Plugin Creator listing. Через штатное «Обновить инструменты» обновлён набор MCP без изменения OAuth/секретов/разрешений. Все три acceptance-команды доступны; неправильная старая Primary-связь не использовалась. Архив/identity плагина не изменялись.
+- Владелец передал точную свежую одноразовую фразу. Принята попытка CUDA/manual-chat **ce478475506e964dff219b3ed8dfc703**. Конечное наблюдение: trusted task **Ready**, **not_reported**. Это НЕ PASS, запуск CUDA не доказан. Самостоятельно старую фразу/задание не переигрывать.
+- Воспроизведён ранний дефект: Install-KTKUserUpdater.ps1 создаёт owner.json через Windows PowerShell 5.1 Set-Content -Encoding UTF8 (BOM); новый helper делал JSON.parse без обработки BOM до catch/report. Реальный локальный PS 5.1 writer воспроизвёл исключение. Это подтверждённый дефект кода, но не независимое чтение байтов owner.json на ALEX.
+- Кандидат **0.18.47** принимает только начальный UTF-8 BOM, сохраняет точное совпадение исходного SID и Limited-token gate, пишет ограниченный failed receipt при ранних identity/lock ошибках, добавляет read-only LastTaskResult/LastRunTime. Обновление синхронизирует фиксированный helper и резидентный reader, без repair/модели; живая панель/Running acceptance блокируют обновление. Локальные 28/28 целевых тестов PASS, включая настоящий PS 5.1 BOM и отказ другому/elevated SID. Ожидается Windows/Edge CI.
+- Откат кандидата: MCP/Updater .46, user helper/panel .45, Worker v46; все предыдущие ZIP и Worker v45 сохранены. Полные файлы SC117 и partials не трогать. CUDA/два цикла/телефон ещё не приняты.
+
+
 ## ALEX: полный SC117 подготовлен; исправление Updater 0.18.46
 
 - **Успешная подготовка:** `df65604875f01dbcabccc5e55126566b`, отчёт 2026-11-22T15:20:20.648Z: `completed / files_prepared_no_inference`, `file_sha256_verified_during_this_attempt=true`, task Ready. Полные 76,966,598,276 байт проверены и собран native pack. Это подготовка файлов; CUDA ещё не принималась.

@@ -102,7 +102,9 @@ export async function inspectKtkAcceptanceTask({ invokeCommand = invoke } = {}) 
       if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $item.Length -lt 1) { throw 'acceptance_file_untrusted' } };
     $owner=Get-Content -LiteralPath (Join-Path $root 'owner.json') -Raw|ConvertFrom-Json;
     if ($owner.schema -ne 1 -or [string]$owner.sid -cne $sid) { throw 'acceptance_owner_untrusted' };
-    $out=@{task_trusted=$true;task_state=[string]$t.State;report=$null};
+    $info=Get-ScheduledTaskInfo -TaskName 'KTKQwenCUDAAcceptance' -TaskPath '\\' -ErrorAction Stop;
+    $lastRun=$null;if ($info.LastRunTime.Year -gt 2000) { $lastRun=$info.LastRunTime.ToUniversalTime().ToString('o') };
+    $out=@{task_trusted=$true;task_state=[string]$t.State;task_last_result=[long]$info.LastTaskResult;task_last_run_utc=$lastRun;report=$null};
     $file=Join-Path $reports 'cuda-acceptance.json';
     if (Test-Path -LiteralPath $file) {
       $item=Get-Item -LiteralPath $file -Force -ErrorAction Stop;
@@ -119,6 +121,8 @@ export async function inspectKtkAcceptanceTask({ invokeCommand = invoke } = {}) 
     const raw = JSON.parse(result.stdout);
     if (raw.task_trusted !== true || !["Ready", "Running", "Disabled", "Queued"].includes(raw.task_state)) fail("acceptance_task_untrusted");
     const base = { task_trusted: true, task_state: raw.task_state, status: "not_reported",
+      task_last_result: Number.isSafeInteger(raw.task_last_result) && raw.task_last_result >= 0 && raw.task_last_result <= 0xffffffff ? raw.task_last_result : null,
+      task_last_run_utc: typeof raw.task_last_run_utc === "string" && /^\d{4}-\d{2}-\d{2}T[0-9:.]+Z$/.test(raw.task_last_run_utc) && Number.isFinite(Date.parse(raw.task_last_run_utc)) ? raw.task_last_run_utc : null,
       independent_verification: false, report_source: "original_user_acceptance_task" };
     const r = raw.report;
     if (!r) return base;
