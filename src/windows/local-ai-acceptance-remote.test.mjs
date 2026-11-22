@@ -105,13 +105,15 @@ test("native PowerShell reads only fixed bounded log signatures and state-file m
     const runtime = path.join(dir, "Strata", "runtime");await mkdir(runtime, { recursive: true });
     await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.json"), "SECRET_STATE_MUST_NOT_BE_READ_OR_RETURNED");
     await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.host.log"), "PRIVATE_API_KEY_DO_NOT_EXPOSE\nModuleNotFoundError: No module named 'strata_control.runtime'\n");
+    await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.server.log"), "PRIVATE_PROMPT_DO_NOT_EXPOSE\nDLL load failed (0xC0000135)\n");
     const script = runtimeEvidencePowerShell + "\nRead-KTKRuntimeEvidence '" + dir.replaceAll("'", "''") + "' | ConvertTo-Json -Depth 5 -Compress";
     const ps = path.win32.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
     const result = await promisify(execFile)(ps, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true });
     const raw = JSON.parse(result.stdout.trim());
     assert.equal(raw.state, "observed");assert.equal(raw.state_record, "present", "state credentials must never be parsed");
     assert.ok(raw.findings.includes("strata_module_missing"));
-    assert.ok(!result.stdout.includes("PRIVATE_API_KEY") && !result.stdout.includes("SECRET_STATE"));
+    assert.ok(raw.findings.includes("windows_dll_missing"));assert.equal(raw.server_log, "observed");
+    assert.ok(!result.stdout.includes("PRIVATE_API_KEY") && !result.stdout.includes("SECRET_STATE") && !result.stdout.includes("PRIVATE_PROMPT"));
     const safe = normalizeRuntimeEvidence(raw);assert.equal(safe.runtime_stopped_verified, false);
   } finally {
     assert.ok(path.resolve(dir).startsWith(path.resolve(tmpdir()) + path.sep) && /^ktk-runtime-evidence-/.test(path.basename(dir)));

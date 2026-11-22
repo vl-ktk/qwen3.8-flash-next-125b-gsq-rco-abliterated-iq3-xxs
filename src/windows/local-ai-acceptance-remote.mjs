@@ -13,7 +13,7 @@ const ID = /^[a-f0-9]{32}$/;
 // state-file credentials, arbitrary paths, process controls or model commands.
 export const runtimeEvidencePowerShell = String.raw`
 function Read-KTKRuntimeEvidence([string]$LocalRoot) {
-  $out=@{state='unknown';state_record='unknown';host_log='unknown';host_log_bytes=$null;host_log_at=$null;findings=@();port_listening=$null}
+  $out=@{state='unknown';state_record='unknown';host_log='unknown';host_log_bytes=$null;host_log_at=$null;server_log='unknown';server_log_bytes=$null;server_log_at=$null;findings=@();port_listening=$null}
   try {
     $base=Join-Path $LocalRoot 'Strata';$dir=Join-Path $base 'runtime'
     foreach($folder in @($LocalRoot,$base,$dir)) {
@@ -30,11 +30,12 @@ function Read-KTKRuntimeEvidence([string]$LocalRoot) {
       $out.state_record='present'
       # Deliberately do not open this file: it contains runtime credentials.
     }
-    $log=Join-Path $dir 'ktk-sc117-iq3xxs.host.log';$out.host_log='absent'
+    foreach($kind in @('host','server')) {
+    $log=Join-Path $dir ('ktk-sc117-iq3xxs.'+$kind+'.log');$out[$kind+'_log']='absent'
     if(Test-Path -LiteralPath $log){
       $item=Get-Item -LiteralPath $log -Force -ErrorAction Stop
       if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'untrusted'}
-      $out.host_log='observed';$out.host_log_bytes=[long]$item.Length;$out.host_log_at=$item.LastWriteTimeUtc.ToString('o')
+      $out[$kind+'_log']='observed';$out[$kind+'_log_bytes']=[long]$item.Length;$out[$kind+'_log_at']=$item.LastWriteTimeUtc.ToString('o')
       $stream=[IO.File]::Open($log,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
       try {
         $count=[int][Math]::Min(65536,$stream.Length);$tail=''
@@ -60,8 +61,9 @@ function Read-KTKRuntimeEvidence([string]$LocalRoot) {
         cli_arguments_rejected='unrecognized arguments|the following arguments are required'
         parent_exit_cleanup='is gone: stopping the server and leaving'
       }
-      $out.findings=@($patterns.Keys | Where-Object {[regex]::IsMatch($tail,$patterns[$_],[Text.RegularExpressions.RegexOptions]::IgnoreCase,[TimeSpan]::FromMilliseconds(100))} | Sort-Object)
+      $out.findings=@(@($out.findings)+@($patterns.Keys | Where-Object {[regex]::IsMatch($tail,$patterns[$_],[Text.RegularExpressions.RegexOptions]::IgnoreCase,[TimeSpan]::FromMilliseconds(100))}) | Sort-Object -Unique)
       $tail=$null
+    }
     }
   } catch { $out.state=$(if($_.Exception.Message -ceq 'runtime_absent'){'absent'}else{'unavailable'});$out.findings=@() }
   $tcp=[Net.Sockets.TcpClient]::new()
@@ -80,6 +82,9 @@ export function normalizeRuntimeEvidence(value) {
   return { state: state(value.state), state_record: state(value.state_record), host_log: state(value.host_log),
     host_log_bytes: Number.isSafeInteger(value.host_log_bytes) && value.host_log_bytes >= 0 ? value.host_log_bytes : null,
     host_log_at: typeof value.host_log_at === "string" && /^\d{4}-\d{2}-\d{2}T[0-9:.]+Z$/.test(value.host_log_at) && Number.isFinite(Date.parse(value.host_log_at)) ? value.host_log_at : null,
+    server_log: state(value.server_log),
+    server_log_bytes: Number.isSafeInteger(value.server_log_bytes) && value.server_log_bytes >= 0 ? value.server_log_bytes : null,
+    server_log_at: typeof value.server_log_at === "string" && /^\d{4}-\d{2}-\d{2}T[0-9:.]+Z$/.test(value.server_log_at) && Number.isFinite(Date.parse(value.server_log_at)) ? value.server_log_at : null,
     findings: Array.isArray(value.findings) ? [...new Set(value.findings.filter(x => EVIDENCE_FINDINGS.has(x)))].slice(0, 16) : [],
     port_listening: typeof value.port_listening === "boolean" ? value.port_listening : null,
     runtime_stopped_verified: false, note: "Fixed log signatures and file/port observations only; no state credentials or raw logs read out." };
