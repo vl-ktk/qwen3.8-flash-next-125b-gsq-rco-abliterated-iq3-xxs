@@ -136,6 +136,10 @@ async function saveOwnedConfig(dir, config) {
   return target;
 }
 
+// Shared by the future explicitly controlled user-session runtime. Exporting
+// these helpers does not add an MCP command or start a model.
+export { pythonEnvironment as sc117PythonEnvironment, saveOwnedConfig as saveSc117OwnedConfig };
+
 function ownedIdentity(doc) {
   if (doc?.state !== "ready" || !ID.test(doc.owner_id ?? "") || !ID.test(doc.instance_id ?? "")) fail("sc117_runtime_not_owned_or_ready");
   return { ownerId: doc.owner_id, instanceId: doc.instance_id };
