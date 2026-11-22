@@ -52,6 +52,13 @@ function Read-KTKRuntimeEvidence([string]$LocalRoot) {
         python_dependency_missing='ModuleNotFoundError|No module named'
         python_import_failed='ImportError|cannot import name'
         python_traceback='Traceback [(]most recent call last[)]'
+        python_attribute_error='(?m)^[ \t]*AttributeError[ \t]*:'
+        python_type_error='(?m)^[ \t]*TypeError[ \t]*:'
+        python_value_error='(?m)^[ \t]*ValueError[ \t]*:'
+        python_runtime_error='(?m)^[ \t]*RuntimeError[ \t]*:'
+        python_os_error='(?m)^[ \t]*OSError[ \t]*:'
+        python_key_error='(?m)^[ \t]*KeyError[ \t]*:'
+        python_assertion_error='(?m)^[ \t]*AssertionError[ \t]*:'
         required_file_missing='FileNotFoundError|WinError 2[^0-9]'
         access_denied='PermissionError|Access is denied|WinError 5[^0-9]'
         windows_dll_missing='0xC0000135|3221225781|-1073741515|WinError 126[^0-9]|DLL load failed'
@@ -84,6 +91,7 @@ function Read-KTKRuntimeEvidence([string]$LocalRoot) {
 }`;
 
 const EVIDENCE_FINDINGS = new Set(["strata_module_missing", "python_dependency_missing", "python_import_failed", "python_traceback",
+  "python_attribute_error", "python_type_error", "python_value_error", "python_runtime_error", "python_os_error", "python_key_error", "python_assertion_error",
   "required_file_missing", "access_denied", "windows_dll_missing", "windows_dll_entry_missing", "windows_bad_image", "windows_access_violation", "cpu_instruction_unsupported", "cuda_out_of_memory", "cuda_driver_incompatible", "port_in_use",
   "cli_arguments_rejected", "parent_exit_cleanup"]);
 export function normalizeRuntimeEvidence(value) {
@@ -116,7 +124,7 @@ function diagnosticText(text) {
     cuda_out_of_memory: /CUDA_ERROR_OUT_OF_MEMORY|cudaErrorMemoryAllocation|out of memory/i,
     cuda_driver_incompatible: /CUDA driver version is insufficient|unsupported display driver|cudaErrorInsufficientDriver/i,
     cli_arguments_rejected: /unrecognized arguments|the following arguments are required/i,
-    component_integrity_failed: /signature.*(?:invalid|does not verify)|does not match.*SHA-256|integrity/i,
+    component_integrity_failed: /signature[^\r\n]{0,160}(?:invalid|does not verify)|does not match[^\r\n]{0,160}SHA-256|integrity(?: check| verification)?[ \t]*(?:failed|error|mismatch)/i,
     engine_component_missing: /no engine package|no usable engine|missing engine|component folder holds no/i,
     runtime_private_state_denied: /runtime.*(?:not private|owner-only)|cannot read the permissions/i };
   return { findings: Object.entries(patterns).filter(([, pattern]) => pattern.test(text)).map(([name]) => name),
