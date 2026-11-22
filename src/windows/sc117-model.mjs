@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { lstat, mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import modelLock from "./sc117-model.lock.json" with { type: "json" };
-import { strataInstallRoot } from "./strata-installer.mjs";
+import { requireStrataTerminal, strataInstallRoot } from "./strata-installer.mjs";
 
 const execFileAsync = promisify(execFile);
 const fail = code => { throw Object.assign(new Error(code), { code }); };
@@ -264,10 +264,10 @@ export async function prepareSc117Model({ approved = false, platform = process.p
   const installedStrata = strataRoot ?? strataInstallRoot(localAppData);
   const strata = await stateRead(path.join(installedStrata, "ktk-strata-install.json"));
   if (strata.schema !== 1 || strata.status !== "ready" || strata.version !== lock.strata_version) fail("sc117_strata_not_ready");
-  const bin = path.join(installedStrata, "terminal", "current");
-  const python = path.join(bin, "python", "python.exe");
+  const { bin, python } = await requireStrataTerminal(installedStrata);
+  await ensureDirectory(path.join(bin, "tools"));
   const tool = path.join(bin, "tools", "iq_pack.py");
-  if (!(await isFile(python)) || !(await isFile(tool))) fail("sc117_packer_missing");
+  if (!(await isFile(tool))) fail("sc117_packer_missing");
   await verifyPacker(tool, lock);
   const volume = root ? null : await selectSc117Target(await getVolumes(), lock);
   const chosenRoot = root ?? volume.root;
@@ -320,7 +320,7 @@ export async function prepareSc117Model({ approved = false, platform = process.p
     await writeFile(path.join(stage, PACK_STAGE_MARKER), JSON.stringify({ schema: 1, nonce: state.nonce }) + "\n", { flag: "wx" });
     const sys = process.env.SystemRoot || "C:\\Windows";
     const env = { SystemRoot: sys, WINDIR: sys, PATH: `${path.win32.join(sys, "System32")};${sys}`,
-      STRATA_DATA_DIR: installedStrata, STRATA_HOME: path.join(installedStrata, "home"), PYTHONNOUSERSITE: "1", PYTHONDONTWRITEBYTECODE: "1", PYTHONHOME: "", PYTHONPATH: "" };
+      STRATA_DATA_DIR: installedStrata, STRATA_HOME: path.join(installedStrata, "home"), PYTHONUTF8: "1", PYTHONNOUSERSITE: "1", PYTHONDONTWRITEBYTECODE: "1", PYTHONHOME: "", PYTHONPATH: "" };
     try {
       const result = await invoke(python, [tool, "--gguf", sc117AssetLocation(chosenRoot, lock.files[0], lock), "--out", stage],
         { shell: false, windowsHide: true, cwd: bin, env, timeout: 4 * 60 * 60 * 1000, maxBuffer: 2 * 1024 * 1024, encoding: "utf8" });

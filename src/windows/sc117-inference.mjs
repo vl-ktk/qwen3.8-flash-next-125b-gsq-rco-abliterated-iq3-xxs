@@ -4,7 +4,7 @@ import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { strataInstallRoot } from "./strata-installer.mjs";
+import { requireStrataTerminal, strataInstallRoot } from "./strata-installer.mjs";
 import modelLock from "./sc117-model.lock.json" with { type: "json" };
 import { validateSc117Lock } from "./sc117-model.mjs";
 
@@ -86,16 +86,13 @@ export async function validateSc117InferenceReady({ modelRoot, strataRoot }) {
   if (strata.schema !== 1 || strata.status !== "ready" || strata.version !== "0.2.17" || strata.engine?.backend !== "cuda") fail("sc117_strata_not_ready");
   const model = await jsonFile(path.join(modelRoot, "ktk-sc117-install.json"));
   if (model.schema !== 1 || model.status !== "ready" || model.quantization !== "IQ3_XXS" || model.revision !== modelLock.revision || !ID.test(model.nonce ?? "")) fail("sc117_model_not_ready");
-  for (const dir of [strataRoot, path.join(strataRoot, "terminal"), path.join(strataRoot, "terminal", "current"),
-    modelRoot, path.join(modelRoot, "IQ3_XXS"), path.join(modelRoot, "mtp"), path.join(modelRoot, "mtp", "rt"),
+  const { python, entry } = await requireStrataTerminal(strataRoot);
+  for (const dir of [modelRoot, path.join(modelRoot, "IQ3_XXS"), path.join(modelRoot, "mtp"), path.join(modelRoot, "mtp", "rt"),
     path.join(modelRoot, "pack"), path.join(modelRoot, "pack", "tokenizer")]) await requiredDir(dir);
-  for (const file of [path.join(strataRoot, "terminal", "current", "python", "python.exe"),
-    path.join(strataRoot, "terminal", "current", "strata.py"),
-    ...modelLock.files.map(f => f.path.startsWith("IQ3_XXS/")
+  for (const file of [...modelLock.files.map(f => f.path.startsWith("IQ3_XXS/")
       ? path.join(modelRoot, ...f.path.split("/")) : path.join(modelRoot, "mtp", "rt", path.basename(f.path))),
     ...["native_experts.txt", "index.txt", "dense.bin", "tokenizer/vocab.json", "tokenizer/chat_template.jinja"].map(f => path.join(modelRoot, "pack", f))]) await requiredFile(file);
-  return { modelRoot, strataRoot, python: path.join(strataRoot, "terminal", "current", "python", "python.exe"),
-    entry: path.join(strataRoot, "terminal", "current", "strata.py") };
+  return { modelRoot, strataRoot, python, entry };
 }
 
 // We do not inherit a broad environment containing unrelated secrets. A fresh
@@ -106,7 +103,7 @@ function pythonEnvironment(strataRoot, apiKey) {
     LOCALAPPDATA: process.env.LOCALAPPDATA ?? "", USERPROFILE: process.env.USERPROFILE ?? "",
     TEMP: process.env.TEMP ?? "", TMP: process.env.TMP ?? "",
     STRATA_DATA_DIR: strataRoot, STRATA_HOME: path.join(strataRoot, "home"),
-    STRATA_API_KEY: apiKey, PYTHONNOUSERSITE: "1", PYTHONDONTWRITEBYTECODE: "1", PYTHONHOME: "", PYTHONPATH: "" };
+    STRATA_API_KEY: apiKey, PYTHONUTF8: "1", PYTHONNOUSERSITE: "1", PYTHONDONTWRITEBYTECODE: "1", PYTHONHOME: "", PYTHONPATH: "" };
 }
 
 export async function strataCommand({ python, entry, cwd, env, args, invoke = execFileAsync, timeout = 30000 }) {

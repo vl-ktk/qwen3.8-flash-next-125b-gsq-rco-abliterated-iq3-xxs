@@ -20,8 +20,8 @@ async function fixture(t) {
   };
   await make(path.join(strataRoot, "ktk-strata-install.json"), JSON.stringify({ schema: 1, status: "ready", version: "0.2.17", engine: { backend: "cuda" } }));
   await make(path.join(modelRoot, "ktk-sc117-install.json"), JSON.stringify({ schema: 1, status: "ready", revision: modelLock.revision, quantization: "IQ3_XXS", nonce: "d".repeat(32) }));
-  await make(path.join(strataRoot, "terminal", "current", "python", "python.exe"));
-  await make(path.join(strataRoot, "terminal", "current", "strata.py"));
+  await make(path.join(strataRoot, "terminal", "0.1.63", "python", "python.exe"));
+  await make(path.join(strataRoot, "terminal", "0.1.63", "strata.py"));
   for (const file of modelLock.files) await make(file.path.startsWith("IQ3_XXS/")
     ? path.join(modelRoot, ...file.path.split("/")) : path.join(modelRoot, "mtp", "rt", path.basename(file.path)));
   for (const file of ["native_experts.txt", "index.txt", "dense.bin", "tokenizer/vocab.json", "tokenizer/chat_template.jinja"])
@@ -63,6 +63,20 @@ test("readiness validates KTK markers and pinned physical files, no weights are 
   await assert.rejects(findSc117ReadyRoot({ roots: [path.join(f.sandbox, "nonexistent")] }), /model_not_prepared/);
   await writeFile(path.join(f.modelRoot, "ktk-sc117-install.json"), JSON.stringify({ status: "downloading" }));
   await assert.rejects(validateSc117InferenceReady(f), /model_not_ready/);
+});
+
+test("vendor current junction is ignored; a linked pinned build is rejected", async t => {
+  const f = await fixture(t);
+  const terminal = path.join(f.strataRoot, "terminal");
+  const build = path.join(terminal, "0.1.63");
+  const junction = process.platform === "win32" ? "junction" : "dir";
+  await symlink(build, path.join(terminal, "current"), junction);
+  assert.equal((await validateSc117InferenceReady(f)).entry, path.join(build, "strata.py"));
+
+  await rm(path.join(terminal, "current"));
+  await rm(build, { recursive: true });
+  await symlink(path.join(f.modelRoot, "pack"), build, junction);
+  await assert.rejects(validateSc117InferenceReady(f), /strata_terminal_incomplete/);
 });
 
 test("symlinked model shard rejected without running the engine", async t => {
