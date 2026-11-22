@@ -19,7 +19,7 @@ function validateLocalAiJob(job, now) {
   return job;
 }
 
-async function exclusiveUserLock() {
+export async function exclusiveUserLock() {
   const server = createServer(connection => connection.destroy());
   try { await new Promise((resolve, reject) => {
     server.once("error", reject); server.listen("\\\\.\\pipe\\KTK-Qwen-LocalAI-Setup", resolve);

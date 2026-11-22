@@ -17,7 +17,9 @@ $diagnosticOnly = $Version -ceq '0.18.37'
 # 0.18.41 only synchronizes the existing trusted interactive task runner to
 # the audited no-inference payload and retries its SAME approved repair job.
 # Versions 0.18.43/44 refresh the user runner without queueing or starting work.
-$userRunnerOnly = $Version -in @('0.18.41','0.18.43','0.18.44')
+$userRunnerOnly = $Version -in @('0.18.41','0.18.43','0.18.44','0.18.45')
+$acceptanceRelease = $Version -ceq '0.18.45'
+$rotateUpdater = $updaterUpgradeOnly -or $acceptanceRelease
 # The already-installed 0.18.12 updater launches PowerShell with an explicit
 # limited environment and no PATH. Repair native command lookup INSIDE the
 # verified payload so a remote 0.18.12 -> 0.18.16 update can find sc.exe,
@@ -107,7 +109,7 @@ $public = $null
 $release = $null
 # The KTK-only one-shot must stage its audited script even when model work is
 # deliberately disabled. Otherwise $release is undefined and no receipt exists.
-if ($doLocalAI -or $updaterUpgradeOnly) {
+if ($doLocalAI -or $rotateUpdater) {
 $public = Join-Path $env:ProgramData 'KTK\Updater\public'
 if (Test-Path -LiteralPath $public) {
     if (-not (Test-Path -LiteralPath $public -PathType Container) -or
@@ -154,7 +156,7 @@ function Write-KTKUpgradeRegistration([hashtable]$Value) {
     } catch { Write-Output 'KTK_UPDATER_UPGRADE_REGISTRATION_RECEIPT_UNAVAILABLE' }
 }
 $upgradeRegistration = @{schema=1;version=$Version;at=[DateTime]::UtcNow.ToString('o');status='attempted';code=$null}
-if ($Version -in @('0.18.36','0.18.38','0.18.39','0.18.40','0.18.42')) { Write-KTKUpgradeRegistration $upgradeRegistration }
+if ($Version -in @('0.18.36','0.18.38','0.18.39','0.18.40','0.18.42','0.18.45')) { Write-KTKUpgradeRegistration $upgradeRegistration }
 
 # The live MCP transaction always gets its normal health gate and rollback.
 & (Join-Path $PackagePath 'Maintain-KTKMCP.ps1') -Action Update -PackagePath $PackagePath -Resume -UpdaterApproved
@@ -297,7 +299,7 @@ try {
     } else { [IO.File]::Move($taskDiagTemp, $taskDiagFile) }
 } catch { Write-Output 'KTK_USER_TASK_DIAGNOSTIC_UNAVAILABLE' }
 
-if ($updaterUpgradeOnly) {
+if ($rotateUpdater) {
     # Register only a fixed, one-time SYSTEM task. It runs separately after
     # this update child exits; stopping the parent updater here would kill its
     # own update. The original user model task is not touched.

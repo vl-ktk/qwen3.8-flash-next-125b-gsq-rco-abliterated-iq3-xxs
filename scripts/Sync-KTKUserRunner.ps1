@@ -7,10 +7,17 @@ param([Parameter(Mandatory=$true)][string]$PackagePath,
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if ($Version -cnotmatch '^0\.18\.[1-9][0-9]{0,3}$') { throw 'user_runner_version_invalid' }
-$syncOnly = $Version -in @('0.18.43','0.18.44')
+$syncOnly = $Version -in @('0.18.43','0.18.44','0.18.45')
 $files = @('Run-KTKUserUpdate.mjs','Run-KTKLocalAIJob.mjs','runtime\local-ai-setup.mjs')
+$newFiles = @()
 if ($syncOnly) {
     $files += @('runtime\strata-installer.mjs','runtime\sc117-model.mjs','runtime\sc117-inference.mjs')
+}
+if ($Version -ceq '0.18.45') {
+    $newFiles = @('Run-KTKCUDAAcceptance.mjs','Start-KTKLocalChat.mjs','Start-KTKLocalChat.cmd',
+        'runtime\sc117-lifecycle.mjs','runtime\local-chat.mjs','runtime\local-chat-ui.mjs','runtime\sc117-acceptance.mjs',
+        'runtime\local-ai-acceptance-remote.mjs')
+    $files += $newFiles
 }
 foreach ($relative in $files) {
     $source = Join-Path $PackagePath $relative
@@ -56,6 +63,15 @@ if ($ownerFile.PSIsContainer -or ($ownerFile.Attributes -band [IO.FileAttributes
     $ownerFile.Length -lt 1 -or $ownerFile.Length -gt 4096) { throw 'user_runner_owner_untrusted' }
 $owner = Get-Content -LiteralPath $ownerFile.FullName -Raw | ConvertFrom-Json
 if ($owner.schema -ne 1 -or [string]$owner.sid -cne $sid) { throw 'user_runner_owner_untrusted' }
+if ($Version -ceq '0.18.45') {
+    # A running local panel may own the model. Do not modify its user runtime.
+    $tcp = [Net.Sockets.TcpClient]::new()
+    $panelListening = $false
+    try { $tcp.Connect('127.0.0.1',18766); $panelListening = $true }
+    catch { }
+    finally { $tcp.Dispose() }
+    if ($panelListening) { throw 'user_runner_panel_running' }
+}
 
 # Stage and verify every byte before replacing any existing file. A crash
 # between replacements cannot start inference: both job entrypoints are
@@ -67,25 +83,39 @@ try {
     foreach ($relative in $files) {
         $source = Join-Path $PackagePath $relative
         $target = Join-Path $root $relative
-        if (-not (Test-Path -LiteralPath $target -PathType Leaf) -or
-            ([IO.File]::GetAttributes($target) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'user_runner_existing_file_untrusted' }
+        $created = -not (Test-Path -LiteralPath $target)
+        if ($created -and $relative -cnotin $newFiles) { throw 'user_runner_existing_file_untrusted' }
+        if (-not $created -and (-not (Test-Path -LiteralPath $target -PathType Leaf) -or
+            ([IO.File]::GetAttributes($target) -band [IO.FileAttributes]::ReparsePoint) -ne 0)) { throw 'user_runner_existing_file_untrusted' }
         $digest = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
-        if ((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ceq $digest) { continue }
+        if (-not $created -and (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ceq $digest) { continue }
         $tmp = $target + '.ktk-' + [guid]::NewGuid().ToString('N') + '.tmp'
         $backup = $target + '.ktk-' + [guid]::NewGuid().ToString('N') + '.bak'
         [IO.File]::Copy($source, $tmp, $false)
         if ((Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash -cne $digest) { throw 'user_runner_staging_checksum' }
-        $staged += @{temp=$tmp;target=$target;backup=$backup;sha256=$digest}
+        $staged += @{temp=$tmp;target=$target;backup=$backup;sha256=$digest;created=$created}
     }
     foreach ($item in $staged) {
-        [IO.File]::Replace($item.temp, $item.target, $item.backup)
+        if ($item.created) { [IO.File]::Move($item.temp,$item.target) }
+        else { [IO.File]::Replace($item.temp, $item.target, $item.backup) }
         $changes += $item
         if ((Get-FileHash -LiteralPath $item.target -Algorithm SHA256).Hash -cne $item.sha256) { throw 'user_runner_written_checksum' }
+    }
+    if ($Version -ceq '0.18.45') {
+        & (Join-Path $PackagePath 'Register-KTKCUDAAcceptance.ps1') -UserRoot $root -OwnerSid $sid | Out-Null
     }
     $syncSucceeded = $true
 } catch {
     for ($index = $changes.Count - 1; $index -ge 0; $index--) {
         $item = $changes[$index]
+        if ($item.created) {
+            if ((Test-Path -LiteralPath $item.target -PathType Leaf) -and
+                ([IO.File]::GetAttributes($item.target) -band [IO.FileAttributes]::ReparsePoint) -eq 0 -and
+                (Get-FileHash -LiteralPath $item.target -Algorithm SHA256).Hash -ceq $item.sha256) {
+                Remove-Item -LiteralPath $item.target -Force
+            } else { throw 'user_runner_rollback_required' }
+            continue
+        }
         if (Test-Path -LiteralPath $item.backup -PathType Leaf) {
             try {
                 $failedCopy = $item.backup + '.failed'

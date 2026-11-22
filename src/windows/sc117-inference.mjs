@@ -136,6 +136,10 @@ async function saveOwnedConfig(dir, config) {
   return target;
 }
 
+// Shared by the future explicitly controlled user-session runtime. Exporting
+// these helpers does not add an MCP command or start a model.
+export { pythonEnvironment as sc117PythonEnvironment, saveOwnedConfig as saveSc117OwnedConfig };
+
 function ownedIdentity(doc) {
   if (doc?.state !== "ready" || !ID.test(doc.owner_id ?? "") || !ID.test(doc.instance_id ?? "")) fail("sc117_runtime_not_owned_or_ready");
   return { ownerId: doc.owner_id, instanceId: doc.instance_id };
@@ -167,7 +171,7 @@ export async function testSc117Inference({ approved = false, platform = process.
   let identity;
   try {
     if (onStage) await onStage("starting");
-    const started = await command(["runtime", "start", "--profile", PROFILE, "--wait", "900", "--shutdown-timeout", "30", "--output", "json"], 950000);
+    const started = await command(["runtime", "start", "--profile", PROFILE, "--die-with-pid", String(process.pid), "--wait", "900", "--shutdown-timeout", "30", "--output", "json"], 950000);
     identity = ownedIdentity(started);
   } catch {
     // If startup timed out after spawning a detached runtime, we must not
