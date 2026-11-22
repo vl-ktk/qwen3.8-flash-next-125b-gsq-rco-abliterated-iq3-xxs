@@ -94,13 +94,49 @@ test("failure removes only new KTK-managed tree; existing vendor and unrelated f
   await mkdir(unrelated);
   await writeFile(path.join(unrelated, "important.gguf"), "important");
   const invoke = async (_program, _args) => { throw Error("sensitive vendor error / password"); };
-  await assert.rejects(() => installStrata({ ...options(root), getScript: async () => Buffer.from("fake"), invoke }), /strata_command_failed/);
+  await assert.rejects(() => installStrata({ ...options(root), getScript: async () => Buffer.from("fake"), invoke }), /strata_terminal_install_failed/);
   assert.equal(await fileExists(root), false);
   assert.equal(await readFile(path.join(unrelated, "important.gguf"), "utf8"), "important");
   await mkdir(root, { recursive: true });
   await writeFile(path.join(root, "private.txt"), "keep");
   await assert.rejects(() => installStrata({ ...options(root), getScript: async () => { throw Error("SHOULD NOT DOWNLOAD"); } }), /strata_existing_install_unrecognized/);
   assert.equal(await readFile(path.join(root, "private.txt"), "utf8"), "keep");
+});
+
+test("each Strata subprocess failure reports a bounded stage code without exposing vendor output", async t => {
+  const dir = await temp(t);
+  const stages = [
+    "strata_terminal_install_failed",
+    "strata_version_query_failed",
+    "strata_cuda_engine_update_failed",
+    "strata_engine_inventory_query_failed",
+  ];
+  for (const [index, code] of stages.entries()) {
+    for (const failure of ["throw", "exit_code"]) {
+      const root = path.join(dir, `case-${index}-${failure}`, "KTK", "Strata");
+      let calls = 0;
+      const invoke = async () => {
+        calls += 1;
+        if (calls === 1 && index !== 0) {
+          const bin = path.join(root, "terminal", "current");
+          await mkdir(path.join(bin, "python"), { recursive: true });
+          await writeFile(path.join(bin, "python", "python.exe"), "fake-python");
+          await writeFile(path.join(bin, "strata.py"), "fake-entry");
+        }
+        if (calls === index + 1) {
+          if (failure === "throw") throw Error("sensitive vendor output: private path and token");
+          return { exitCode: 9, stdout: "private output", stderr: "secret" };
+        }
+        return { stdout: calls === 2 ? "Strata 0.2.17" : "{}", stderr: "" };
+      };
+      await assert.rejects(
+        () => installStrata({ ...options(root), getScript: async () => Buffer.from("fixture"), invoke }),
+        error => error?.code === code && error.message === code,
+      );
+      assert.equal(calls, index + 1);
+      assert.equal(await fileExists(root), false);
+    }
+  }
 });
 
 test("no disk space, symlink roots and concurrent install directories fail closed", async t => {

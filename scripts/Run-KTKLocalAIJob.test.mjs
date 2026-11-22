@@ -45,3 +45,21 @@ test("repair does not erase a ready Strata installation; failed preflight does n
   assert.deepEqual(broken.calls, ["preflight", "unlock"]);
   assert.equal(broken.writes.some(x => x.payload.status === "failed"), true);
 });
+
+test("user job publishes only bounded Strata stage codes, never vendor exception details", async () => {
+  const codes = ["strata_terminal_install_failed", "strata_version_query_failed",
+    "strata_cuda_engine_update_failed", "strata_engine_inventory_query_failed"];
+  for (const code of codes) {
+    const fixture = stub({ install: async () => {
+      throw Object.assign(new Error("SECRET vendor stderr C:\\private\\path"), { code });
+    } });
+    await assert.rejects(fixture.run(), error => error?.code === code && error.message === code);
+    assert.deepEqual(fixture.calls, ["preflight", "install", "unlock"]);
+    const result = fixture.writes.find(x => x.file.endsWith("result.json"));
+    const status = fixture.writes.find(x => x.payload.status === "failed" && x.file.endsWith("status.json"));
+    assert.equal(result?.payload.code, code);
+    assert.equal(status?.payload.code, code);
+    assert.equal(JSON.stringify(fixture.writes).includes("SECRET"), false);
+    assert.equal(JSON.stringify(fixture.writes).includes("private\\path"), false);
+  }
+});
