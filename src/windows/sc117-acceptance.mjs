@@ -38,12 +38,9 @@ export async function runSc117ManualAcceptance({ approved = false,
   if (verified?.files !== 6) fail("acceptance_model_hashes_unverified");
   if (verified.engine?.backend !== "cuda" || verified.engine.version !== "0.1.63" ||
       !["cuda12", "cuda13"].includes(verified.engine.variant)) fail("acceptance_cuda_engine_unverified");
-  if (onStage) await onStage("initial_cuda_test");
-  const first = await firstInference({ approved: true });
-  if (first?.status !== "inference_verified_and_stopped" || first.inference_tested !== true || !first.response_received) {
-    fail("acceptance_initial_inference_unverified");
-  }
   const lifecycle = createSc117ManualLifecycle({ engine: engine ?? createSc117StrataEngine() });
+  // Reserve the normal panel port BEFORE any GPU work. An existing owner
+  // panel blocks acceptance rather than competing for its model profile.
   const panel = await openPanel({ lifecycle });
   const url = new URL(panel.url);
   if (url.hostname !== "127.0.0.1" || url.protocol !== "http:" || !url.hash) fail("acceptance_panel_untrusted");
@@ -63,6 +60,11 @@ export async function runSc117ManualAcceptance({ approved = false,
   let failure;
   try {
     if (lifecycle.status().state !== "unloaded") fail("acceptance_panel_autoloaded");
+    if (onStage) await onStage("initial_cuda_test");
+    const first = await firstInference({ approved: true });
+    if (first?.status !== "inference_verified_and_stopped" || first.inference_tested !== true || !first.response_received) {
+      fail("acceptance_initial_inference_unverified");
+    }
     for (let cycle = 1; cycle <= 2; cycle++) {
       if (onStage) await onStage("manual_load_" + cycle);
       if ((await request("load")).state !== "loaded") fail("acceptance_manual_load_unverified");

@@ -35,7 +35,15 @@ test("approval and all hashes are required before the first CUDA start", async (
   assert.equal(calls, 0);
   await assert.rejects(runSc117ManualAcceptance({ approved: true, firstInference, verifyFiles: async () => ({ files: 6, engine: { backend: "cpu" } }) }), /cuda_engine_unverified/);
   assert.equal(calls, 0);
-  await assert.rejects(runSc117ManualAcceptance({ approved: true, verifyFiles: files, firstInference: async () => ({ status: "queued" }) }), /initial_inference_unverified/);
+  await assert.rejects(runSc117ManualAcceptance({ approved: true, verifyFiles: files, openPanel: panel, firstInference: async () => ({ status: "queued" }) }), /initial_inference_unverified/);
+});
+
+test("an already-open local panel blocks acceptance before any GPU load", async () => {
+  let calls = 0;
+  await assert.rejects(runSc117ManualAcceptance({ approved: true, verifyFiles: files,
+    firstInference: async () => { calls++; return initial(); },
+    openPanel: async () => { throw Object.assign(Error("port occupied"), { code: "EADDRINUSE" }); } }), /port occupied/);
+  assert.equal(calls, 0);
 });
 
 test("generation failure stops the exact owned runtime and never reports passed", async () => {
