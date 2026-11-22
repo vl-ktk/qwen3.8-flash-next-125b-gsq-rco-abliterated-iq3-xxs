@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createAcceptanceController, inspectKtkAcceptanceTask, validateAcceptanceConfirmation, runtimeEvidencePowerShell, normalizeRuntimeEvidence, readOriginalUserRuntimeDiagnostics, invokeDiagnosticProcess } from "./local-ai-acceptance-remote.mjs";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { createAcceptanceController, inspectKtkAcceptanceTask, validateAcceptanceConfirmation, runtimeEvidencePowerShell, normalizeRuntimeEvidence, readOriginalUserRuntimeDiagnostics, invokeDiagnosticProcess, nativeEvidencePowerShell } from "./local-ai-acceptance-remote.mjs";
+import { mkdtemp, mkdir, writeFile, rm, rename, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createWindowsToolRegistry } from "./windows-tools.mjs";
@@ -248,4 +248,34 @@ test("diagnostic stdin is bounded and preserves process exit evidence", async ()
   await assert.rejects(invokeDiagnosticProcess(process.execPath, ["-e", "process.stdin.resume();process.stdin.on('end',()=>{process.stderr.write('fixture');process.exitCode=7})"],
     { input: "fixed", timeout: 5000, maxBuffer: 100 }), error => error.code === 7 && error.stderr === "fixture");
   for (const code of [-1, 4294967296, "private"]) assert.equal(normalizeRuntimeEvidence({ server_engine_exit_code: code }).server_engine_exit_code, null);
+});
+
+test("native engine evidence reads the latest fixed owned log, returns only public enums and typed tuning", { skip: process.platform !== "win32" }, async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), "ktk-native-evidence-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const runtime = path.join(dir, "ktk-runtime");await mkdir(runtime);
+  const file = path.join(runtime, "strata.log");
+  const ps = path.win32.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const script = nativeEvidencePowerShell + "\n\nRead-KTKNativeEvidence '" + dir.replaceAll("'", "''") + "' | ConvertTo-Json -Depth 5 -Compress\n\n";
+  const run = async () => JSON.parse((await invokeDiagnosticProcess(ps, ["-NoProfile", "-NonInteractive", "-Command", "-"],
+    { input: script, timeout: 10000, windowsHide: true, maxBuffer: 8192 })).stdout.trim());
+  const launch = '[strata] 2026-11-22 21:24:20 engine started: PRIVATE_PATH --serve --spec 2 --prefill 256\r\n';
+  await writeFile(file, '[strata] 2026-11-22 15:53:11 engine started: PRIVATE_OLD\r\nstrata serve: needs --spec T and --prefill CHUNK\r\n' + launch + 'unknown argument: --resident-budget-gib\r\nPRIVATE_API_KEY PRIVATE_PROMPT\r\n');
+  let result = await run();
+  assert.equal(result.state, "observed");assert.equal(result.launch_observed, true);
+  assert.equal(result.spec, 2);assert.equal(result.prefill, 256);
+  assert.equal(result.unknown_argument, "--resident-budget-gib");
+  assert.deepEqual(result.findings, ["arguments_rejected"]);
+  assert.doesNotMatch(JSON.stringify(result), /PRIVATE_|engine started|unknown argument/);
+  await writeFile(file, launch + 'strata serve: needs --spec T and --prefill CHUNK\r\nunknown argument: --private-secret-token\r\n');
+  result = await run();assert.equal(result.unknown_argument, "unclassified");
+  assert.ok(result.findings.includes("serve_window_required"));
+  assert.doesNotMatch(JSON.stringify(result), /private-secret/);
+  const safe = normalizeRuntimeEvidence({ native_engine: { ...result, raw: "PRIVATE", unknown_argument: "--private-secret-token", spec: "PRIVATE", prefill: -1, findings: ["PRIVATE", "serve_window_required"] } }).native_engine;
+  assert.equal(safe.unknown_argument, "unknown");assert.equal(safe.spec, null);assert.equal(safe.prefill, null);
+  assert.deepEqual(safe.findings, ["serve_window_required"]);assert.doesNotMatch(JSON.stringify(safe), /PRIVATE|private-secret/);
+  await rename(runtime, path.join(dir, "saved-runtime"));
+  await symlink(path.join(dir, "saved-runtime"), runtime, "junction");
+  assert.equal((await run()).state, "unavailable", "never follow a redirected native-log directory");
+  assert.doesNotMatch(nativeEvidencePowerShell, /\b(?:Start-Process|Stop-Process|Start-ScheduledTask|Remove-Item|Invoke-WebRequest|Set-Item)\b/i);
 });

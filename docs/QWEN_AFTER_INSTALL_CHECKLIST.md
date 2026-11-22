@@ -41,7 +41,9 @@
 - [x] .54/#129: Windows6/6, Edge/release3/3, exact ZIP/72files; ALEX .54, Worker54. Original-user diagnostic 2be5d0…: engine_died, strata_server:924, engine exit2.
 - [x] .55/#130: обязательные native IQ spec2/prefill256/explicit MTP, exact-template migration с backup. Windows CI6/6 (полный inference suite), Edge/release3/3, exact ZIP/source/72 files; ALEX updated/synced/Updater .55, Worker55, 3 службы Running.
 - [x] Original-user diagnostic 9ee6ad… 21:18:12Z: stopped/CLI/components ok; исторический native exit2, engine_died; сообщение native IQ requirement НЕ найдено в этом фрагменте. Причина как фактическое сообщение не доказана.
-- [ ] Получить fresh nonce от владельца (штатный plan подготовлен, 5 минут) и выполнить реальную CUDA-приёмку .55. До load миграция run-config/backup не выполнялась. Не объявлять успех на основании установленного исправления.
+- [x] Fresh owner nonce .55 получен, attempt798303… прошла rehash6/inventory, затем **FAILED initial_cuda_test 21:24:21Z**, снова native exit2/EngineDied. Ни generation, ни chat cycles.
+- [x] После failed original-user diagnostic391821…: stopped/status/serve-plan/components ok, новая дата log21:24Z. Не считать .55 успешным startup fix.
+- [ ] .56 fixed own-native-log signatures (64KiB, last launch, public enums/flag/numeric tuning only): CI/release/hash/install → no-GPU diagnostic → исправление конкретного отказа → fresh owner-confirmed CUDA test.
 - [ ] NVIDIA exit255 и pending reboot учитывать как metadata, не считать доказанной причиной/обязательным reboot. Драйвер/Windows не менять без конкретного основания и отдельного разрешения.
 - [ ] По фактам устранить startup failure, затем новый отдельно подтверждённый настоящий CUDA-ответ и остановка.
 - [ ] Подтвердить два настоящих локальных HTTP-цикла панели: загрузка → вопрос → непустой ответ → выгрузка → повтор. Сохранить actual answers, время, stopped, доступную RAM/VRAM telemetry.
