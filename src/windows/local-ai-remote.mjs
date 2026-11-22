@@ -49,7 +49,8 @@ export function createLocalAiRemoteController({
     const phase = result.installation_status ?? "unknown";
     const next = result.user_task_trusted !== true ? "reinstall_verified_user_updater" :
       phase === "failed" ? "prepare_repair_and_confirm_in_chat" :
-        phase === "running" ? "check_install_status_later" :
+        phase === "running" && result.job_status === "running" ? "check_install_status_later" :
+          phase === "unknown" || phase === "running" ? "inspect_user_report_before_retry" :
           phase === "completed" ? "await_stage_4_manual_load_buttons" : "preview_then_confirm_in_chat";
     return { ...result, next_action: next, model_loaded: "unknown", model_load_control: "not_installed_stage_4",
       installs_model_on_status: false };
@@ -147,34 +148,72 @@ export async function inspectKtkUserTask({ invokeCommand = invoke,
         break;
       };
     } catch { $result.task_events='unavailable' };
-    $reportPath=Join-Path (Split-Path $root -Parent) 'LocalAI\status.json';
-    if (Test-Path -LiteralPath $reportPath -PathType Leaf) {
-      $f=Get-Item -LiteralPath $reportPath -Force;
-      if (($f.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $f.Length -gt 4096) { throw 'local_ai_status_untrusted' };
-      $report=Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json;
-      if ($report.schema -ne 1 -or $report.source -cne 'KTK_user_local_ai_job' -or $report.status -notin @('running','completed','failed')) { throw 'local_ai_status_untrusted' };
-      $result.installation_status=[string]$report.status;
-      $result.phase=[string]$report.phase;
-      if ($report.code) { $result.code=[string]$report.code };
-      if ($null -ne $report.bytes_done) { $result.bytes_done=[long]$report.bytes_done };
-      if ($null -ne $report.bytes_total) { $result.bytes_total=[long]$report.bytes_total };
-      if ($null -ne $report.file_index) { $result.file_index=[int]$report.file_index };
-      if ($null -ne $report.files_total) { $result.files_total=[int]$report.files_total };
-      $resultPath=Join-Path (Split-Path $root -Parent) 'LocalAI\result.json';
-      if (Test-Path -LiteralPath $resultPath -PathType Leaf) {
-        $rf=Get-Item -LiteralPath $resultPath -Force;
-        if (($rf.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $rf.Length -gt 4096) { throw 'local_ai_result_untrusted' };
-        $completed=Get-Content -LiteralPath $resultPath -Raw | ConvertFrom-Json;
-        if ($completed.source -cne 'KTK_user_local_ai_job') { throw 'local_ai_result_untrusted' };
-        if ($completed.attempt -ceq $report.attempt -and $completed.status -eq 'files_prepared_no_inference') { $result.file_sha256_verified_during_this_attempt=[bool]$completed.model_hashes_verified_now };
+    function Read-KTKLocalAIReport([string]$reportPath) {
+      try { $item=Get-Item -LiteralPath $reportPath -Force -ErrorAction Stop }
+      catch [System.Management.Automation.ItemNotFoundException] { return $null };
+      if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
+          $item.Length -lt 1 -or $item.Length -gt 4096) { throw 'local_ai_report_untrusted' };
+      $report=Get-Content -LiteralPath $reportPath -Raw -ErrorAction Stop | ConvertFrom-Json;
+      if ($report.schema -ne 1) { throw 'local_ai_report_untrusted' };
+      return $report;
+    };
+    try {
+      $ktkRoot=Split-Path $root -Parent;
+      $localAiRoot=Join-Path $ktkRoot 'LocalAI';
+      foreach ($directory in @((Split-Path $ktkRoot -Parent),$ktkRoot,$localAiRoot)) {
+        $dir=Get-Item -LiteralPath $directory -Force -ErrorAction Stop;
+        if (-not $dir.PSIsContainer -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'local_ai_report_untrusted' };
       };
+      $reportPath=Join-Path $ktkRoot 'LocalAI\\status.json';
+      $resultPath=Join-Path $ktkRoot 'LocalAI\\result.json';
+      $report=Read-KTKLocalAIReport $reportPath;
+      $result.installation_report_state='missing';
+      if ($report.source -ceq 'KTK_user_local_ai_job') {
+        $entryFailure=$report.status -ceq 'failed' -and $report.phase -ceq 'entrypoint' -and
+          -not $report.PSObject.Properties['attempt'];
+        if ($report.status -cnotin @('running','completed','failed') -or
+            (-not $entryFailure -and [string]$report.attempt -cnotmatch '^[a-f0-9]{32}$') -or
+            [string]$report.at -cnotmatch '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z$') { throw 'local_ai_report_untrusted' };
+        if ($report.status -ceq 'completed') {
+          $completed=Read-KTKLocalAIReport $resultPath;
+          if ($completed.source -cne 'KTK_user_local_ai_job' -or $completed.attempt -cne $report.attempt -or
+              $completed.status -cne 'files_prepared_no_inference' -or
+              $completed.model_hashes_verified_now -isnot [bool]) { throw 'local_ai_report_untrusted' };
+          $result.file_sha256_verified_during_this_attempt=$completed.model_hashes_verified_now;
+        };
+        $result.installation_report_state='reported';
+        $result.installation_reported_at=[string]$report.at;
+        $result.installation_attempt=[string]$report.attempt;
+        $result.installation_status=[string]$report.status;
+        $result.phase=[string]$report.phase;
+        if ($report.code) { $result.code=[string]$report.code };
+        if ($null -ne $report.bytes_done) { $result.bytes_done=$report.bytes_done };
+        if ($null -ne $report.bytes_total) { $result.bytes_total=$report.bytes_total };
+        if ($null -ne $report.file_index) { $result.file_index=$report.file_index };
+        if ($null -ne $report.files_total) { $result.files_total=$report.files_total };
+      } elseif ($null -eq $report -or (-not $report.PSObject.Properties['source'] -and $report.status -cin @('running','failed','cancelled'))) {
+        # Older Setup GUI reports share this directory, and do not include
+        # a job attempt. They are historical evidence only.
+        $completed=Read-KTKLocalAIReport $resultPath;
+        if ($null -ne $completed -and -not $completed.PSObject.Properties['source'] -and
+            $completed.status -cin @('passed','failed','cancelled')) {
+          $result.gui_last_status=[string]$completed.status;
+          $result.gui_last_code=[string]$completed.code;
+          $result.gui_last_at=[string]$completed.at;
+        };
+      } else { throw 'local_ai_report_untrusted' };
+    } catch [System.Management.Automation.ItemNotFoundException] {
+      $result.installation_report_state='missing';
+    } catch {
+      $result.installation_report_state='unavailable';
+      $result.installation_status='unknown';
     };
     [pscustomobject]$result | ConvertTo-Json -Compress`;
   try {
     const result = await invokeCommand(exe, ["-NoProfile", "-NonInteractive", "-Command", script],
       { shell: false, windowsHide: true, timeout: 12000, maxBuffer: 4096 });
     const value = JSON.parse(result.stdout);
-    if (value.user_task_trusted !== true || !["not_started", "running", "completed", "failed"].includes(value.installation_status)) fail("local_ai_status_invalid");
+    if (value.user_task_trusted !== true || !["not_started", "running", "completed", "failed", "unknown"].includes(value.installation_status)) fail("local_ai_status_invalid");
     const phase = typeof value.phase === "string" && /^[a-z0-9_]{1,70}$/.test(value.phase) ? value.phase : "unknown";
     const code = typeof value.code === "string" && /^[a-z][a-z0-9_]{2,80}$/.test(value.code) ? value.code : undefined;
     const taskState = ["Ready", "Running", "Queued", "Disabled"].includes(value.job_status) ? value.job_status : "unknown";
@@ -187,6 +226,17 @@ export async function inspectKtkUserTask({ invokeCommand = invoke,
       { bytes_done: value.bytes_done, bytes_total: value.bytes_total } : {};
     const files = [value.file_index, value.files_total].every(x => Number.isSafeInteger(x) && x > 0) && value.file_index <= value.files_total && value.files_total <= 6 ?
       { file_index: value.file_index, files_total: value.files_total } : {};
+    const guiStatus = ["passed", "failed", "cancelled"].includes(value.gui_last_status) ? value.gui_last_status : null;
+    const guiCode = typeof value.gui_last_code === "string" && /^[a-z][a-z0-9_]{2,80}$/.test(value.gui_last_code) ? value.gui_last_code : null;
+    const reportDate = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value) &&
+      Number.isFinite(Date.parse(value)) ? value : null;
+    const guiAt = reportDate(value.gui_last_at);
+    const reportedAt = reportDate(value.installation_reported_at);
+    const reportState = ["missing", "reported", "unavailable"].includes(value.installation_report_state) ? value.installation_report_state : "unknown";
+    // User-controlled GUI reports are NEVER independent proof of a successful
+    // install, verified inference or a currently running model.
+    const guiReport = guiStatus && guiCode && guiAt ? { source: "user_gui_unverified", last_status: guiStatus,
+      last_code: guiCode, reported_at_utc: guiAt, independent_verification: false } : null;
     return { user_task_trusted: true, job_status: taskState === "Running" ? "running" : "not_running",
       task_state: taskState, task_last_result: lastResult, task_last_run_utc: lastRun,
       task_binary_present: typeof value.task_binary_present === "boolean" ? value.task_binary_present : null,
@@ -194,7 +244,12 @@ export async function inspectKtkUserTask({ invokeCommand = invoke,
       task_last_info: value.task_last_info === "unavailable" ? "unavailable" : "unknown",
       task_event_id: taskEventId, task_event_utc: taskEventAt, task_event_result: taskEventResult,
       task_events: value.task_events === "unavailable" ? "unavailable" : "unknown",
-      installation_status: value.installation_status, phase, ...(code ? { code } : {}), ...progress, ...files,
+      installation_status: value.installation_status, installation_report_state: reportState,
+      ...(reportedAt ? { installation_reported_at: reportedAt } : {}),
+      ...(reportedAt && typeof value.installation_attempt === "string" && HEX32.test(value.installation_attempt) ?
+        { installation_attempt: value.installation_attempt } : {}),
+      phase, ...(code ? { code } : {}), ...progress, ...files,
+      ...(guiReport ? { gui_last_report: guiReport } : {}),
       ...(typeof value.file_sha256_verified_during_this_attempt === "boolean" ? { file_sha256_verified_during_this_attempt: value.file_sha256_verified_during_this_attempt } : {}) };
   } catch { return { user_task_trusted: false, job_status: "unknown", reason: "task_missing_untrusted_or_logged_out" }; }
 }
