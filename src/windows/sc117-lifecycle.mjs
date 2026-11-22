@@ -145,13 +145,17 @@ export function createSc117StrataEngine({ platform = process.platform, arch = pr
         context = { prepared, env };
         const before = await command(context, ["runtime", "status", "--profile", PROFILE, "--output", "json"]);
         if (before.state !== "stopped") fail("sc117_lifecycle_runtime_already_active");
-        const configFile = await saveSc117OwnedConfig(path.join(prepared.modelRoot, "ktk-runtime"), config);
+        const configDir = path.join(prepared.modelRoot, "ktk-runtime");
+        const configFile = path.join(configDir, "run-config.json");
         const profiles = await command(context, ["profile", "list", "--output", "json"]);
         if (!Array.isArray(profiles.profiles)) fail("sc117_lifecycle_profile_inventory_invalid");
         if (profiles.profiles.some(p => p.id === PROFILE)) {
           const existing = await command(context, ["profile", "show", PROFILE, "--output", "json"]);
           if (existing.profile?.source_config !== configFile) fail("sc117_lifecycle_foreign_profile");
-        } else await command(context, ["profile", "create", PROFILE, "--from-config", configFile, "--output", "json"]);
+        }
+        await saveSc117OwnedConfig(configDir, config, { migrateLegacy: true });
+        if (!profiles.profiles.some(p => p.id === PROFILE))
+          await command(context, ["profile", "create", PROFILE, "--from-config", configFile, "--output", "json"]);
       } catch (error) {
         if (error?.code !== "sc117_lifecycle_runtime_already_active") error.runtimeNotStarted = true;
         throw error;

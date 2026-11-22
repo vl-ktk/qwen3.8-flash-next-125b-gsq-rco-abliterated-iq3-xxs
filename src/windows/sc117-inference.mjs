@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { execFile } from "node:child_process";
-import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -48,13 +48,16 @@ export function sc117ServeConfig(root, memoryBytes) {
     exe: "component:strata-engine", backend: "cuda", cwd: root,
     args: ["--pack", pack, "--native", first, "--ple-gguf", second,
       "--mtp", path.join(root, "mtp", "rt"),
+      // Native IQ packs require a verify window >=2; CUDA defaults to 0.
+      // Keep prompt buffers bounded rather than relying on setup's tuning.
+      "--spec", "2", "--prefill", "256",
       "--resident-budget-gib", String(budget.resident_gib),
       "--vram-reserve-mib", String(budget.vram_reserve_mib),
       "--max-context", String(budget.context_tokens)],
     tokenizer: path.join(pack, "tokenizer"), model_name: PROFILE,
     log: path.join(root, "ktk-runtime", "strata.log"),
     host: "127.0.0.1", port: PORT, parallel: 1, max_queue: 0,
-    offline: true,
+    offline: true, drafting: "mtp",
   };
 }
 
@@ -118,8 +121,7 @@ export async function strataCommand({ python, entry, cwd, env, args, invoke = ex
   return data;
 }
 
-async function saveOwnedConfig(dir, config) {
-  // Do not change an existing profile/config; a planned repair belongs to E.
+async function saveOwnedConfig(dir, config, { migrateLegacy = false } = {}) {
   const parent = path.dirname(dir);
   await requiredDir(parent);
   const current = await lstat(dir).catch(error => error?.code === "ENOENT" ? null : fail("sc117_runtime_dir_unavailable"));
@@ -131,7 +133,29 @@ async function saveOwnedConfig(dir, config) {
   catch (error) {
     if (error?.code !== "EEXIST") fail("sc117_runtime_config_unavailable");
     await requiredFile(target);
-    if (await readFile(target, "utf8") !== expected) fail("sc117_runtime_config_modified");
+    const actual = await readFile(target, "utf8");
+    if (actual !== expected) {
+      // Only our exact pre-.55 template may be migrated, and only after the
+      // caller observed stopped and verified the profile's source path.
+      const legacy = { ...config, args: config.args.filter((_arg, index, args) =>
+        !["--spec", "--prefill"].includes(args[index]) && !["--spec", "--prefill"].includes(args[index - 1])) };
+      delete legacy.drafting;
+      if (!migrateLegacy || actual !== JSON.stringify(legacy, null, 2) + "\n") fail("sc117_runtime_config_modified");
+      const backup = path.join(dir, "run-config.pre-native-window.json");
+      try { await writeFile(backup, actual, { flag: "wx", mode: 0o600 }); }
+      catch (error) {
+        if (error?.code !== "EEXIST") fail("sc117_runtime_config_backup_failed");
+        await requiredFile(backup);
+        if (await readFile(backup, "utf8") !== actual) fail("sc117_runtime_config_backup_modified");
+      }
+      const temporary = path.join(dir, ".run-config-" + randomBytes(16).toString("hex") + ".tmp");
+      await writeFile(temporary, expected, { flag: "wx", mode: 0o600 });
+      try {
+        await requiredFile(target);
+        if (await readFile(target, "utf8") !== actual) fail("sc117_runtime_config_modified");
+        await rename(temporary, target);
+      } finally { await unlink(temporary).catch(error => { if (error?.code !== "ENOENT") throw error; }); }
+    }
   }
   return target;
 }
@@ -160,13 +184,17 @@ export async function testSc117Inference({ approved = false, platform = process.
   const command = async (args, timeout) => strataCommand({ ...prepared, cwd, env, args, timeout, invoke });
   const before = await command(["runtime", "status", "--profile", PROFILE, "--output", "json"]);
   if (before.state !== "stopped") fail("sc117_runtime_already_active");
-  const configFile = await saveOwnedConfig(path.join(prepared.modelRoot, "ktk-runtime"), config);
+  const configDir = path.join(prepared.modelRoot, "ktk-runtime");
+  const configFile = path.join(configDir, "run-config.json");
   const profiles = await command(["profile", "list", "--output", "json"]);
   if (!Array.isArray(profiles.profiles)) fail("sc117_profile_inventory_unavailable");
   if (profiles.profiles.some(p => p.id === PROFILE)) {
     const existing = await command(["profile", "show", PROFILE, "--output", "json"]);
     if (existing.profile?.source_config !== configFile) fail("sc117_existing_profile_unrecognized");
-  } else await command(["profile", "create", PROFILE, "--from-config", configFile, "--output", "json"]);
+  }
+  await saveOwnedConfig(configDir, config, { migrateLegacy: true });
+  if (!profiles.profiles.some(p => p.id === PROFILE))
+    await command(["profile", "create", PROFILE, "--from-config", configFile, "--output", "json"]);
 
   let identity;
   try {
