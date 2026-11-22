@@ -78,12 +78,14 @@ const readState = async location => {
 const regular = async file => {
   try { return (await stat(file)).isFile(); } catch { return false; }
 };
-const safeCall = async (invoke, executable, args, env, cwd, timeout) => {
+// Fixed error codes identify the failed step without returning vendor stderr,
+// local paths, command arguments or environment values to remote status APIs.
+const safeCall = async (invoke, executable, args, env, cwd, timeout, failureCode) => {
   try {
     const result = await invoke(executable, args, { env, cwd, windowsHide: true, shell: false, timeout, maxBuffer: 256 * 1024, encoding: "utf8" });
-    if (result?.exitCode && result.exitCode !== 0) fail("strata_command_failed");
+    if (result?.exitCode && result.exitCode !== 0) fail(failureCode);
     return result;
-  } catch { fail("strata_command_failed"); }
+  } catch { fail(failureCode); }
 };
 
 export function verifyStrataEngineInventory(stdout, config = lock) {
@@ -149,16 +151,16 @@ export async function installStrata({ ownerApproved = false, platform = process.
     };
     const ps = path.win32.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
     if (onStage) await onStage("installing_terminal");
-    await safeCall(invoke, ps, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath], env, installRoot, 900000);
+    await safeCall(invoke, ps, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath], env, installRoot, 900000, "strata_terminal_install_failed");
     if (!(await regular(py)) || !(await regular(entry))) fail("strata_terminal_incomplete");
     const pythonEnv = { ...env, STRATA_HOME: path.join(installRoot, "home") };
-    const version = await safeCall(invoke, py, [entry, "--version"], pythonEnv, bin, 30000);
+    const version = await safeCall(invoke, py, [entry, "--version"], pythonEnv, bin, 30000, "strata_version_query_failed");
     if (typeof version?.stdout !== "string" || !/\b0\.2\.17\b/.test(version.stdout)) fail("strata_version_mismatch");
     // The upstream updater verifies its signed feed and each engine manifest.
     // No model weights are acquired; engine selection follows the GPU/driver.
     if (onStage) await onStage("installing_cuda_engine");
-    await safeCall(invoke, py, [entry, "update", "--no-control", "--feed", config.feed, "--output", "json"], pythonEnv, bin, 1800000);
-    const engineResult = await safeCall(invoke, py, [entry, "components", "engines", "--output", "json"], pythonEnv, bin, 30000);
+    await safeCall(invoke, py, [entry, "update", "--no-control", "--feed", config.feed, "--output", "json"], pythonEnv, bin, 1800000, "strata_cuda_engine_update_failed");
+    const engineResult = await safeCall(invoke, py, [entry, "components", "engines", "--output", "json"], pythonEnv, bin, 30000, "strata_engine_inventory_query_failed");
     const engine = verifyStrataEngineInventory(engineResult.stdout, config);
     await writeFile(stateFile, JSON.stringify({ schema: 1, status: "ready", version: config.app_version, control: config.control_version,
       engine, feed: config.feed, script_sha256: config.script.sha256, at: now().toISOString() }) + "\n", { mode: 0o600 });
