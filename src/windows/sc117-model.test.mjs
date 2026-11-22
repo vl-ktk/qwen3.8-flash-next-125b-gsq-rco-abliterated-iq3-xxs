@@ -158,6 +158,66 @@ test("resumed downloads refuse full 200, wrong ranges, redirect to untrusted hos
   await assert.rejects(() => downloadVerifiedSc117File({ destination: path.join(root, "no-network.bin"), url: "https://evil.example/asset", asset: tiny(text) }), /sc117_asset_untrusted/);
 });
 
+test("SC117 follows exact HF AWS CDN redirects and resumes the same owned partial", async t => {
+  const root = await fixture(t);
+  const destination = path.join(root, "cdn.gguf");
+  const text = "retained-partial-and-cdn";
+  let calls = 0;
+  await assert.rejects(downloadVerifiedSc117File({ destination, url: testUrl, asset: tiny(text),
+    fetchImpl: async () => {
+      if (calls++ === 0) return new Response(text.slice(0, 5), { status: 206,
+        headers: { "content-range": `bytes 0-4/${text.length}` } });
+      throw Error("interrupted");
+    } }), /sc117_download_interrupted/);
+  const requested = [];
+  const result = await downloadVerifiedSc117File({ destination, url: testUrl, asset: tiny(text),
+    fetchImpl: async (url, options) => {
+      requested.push(url);
+      assert.equal(options.redirect, "manual");
+      assert.equal(options.headers.Range, "bytes=5-");
+      assert.equal(options.headers["Accept-Encoding"], "identity");
+      if (url === testUrl) return new Response(null, { status: 302,
+        headers: { location: "https://us.aws.cdn.hf.co/xet-bridge-us/pinned-object?fixture=1" } });
+      assert.equal(new URL(url).hostname, "us.aws.cdn.hf.co");
+      const response = new Response(text.slice(5), { status: 206,
+        headers: { "content-range": `bytes 5-${text.length - 1}/${text.length}` } });
+      Object.defineProperty(response, "url", { value: url });
+      return response;
+    } });
+  assert.equal(result.status, "downloaded_verified");
+  assert.equal(requested.length, 2);
+  assert.equal(await readFile(destination, "utf8"), text);
+  assert.equal(await hashSc117File(destination), sha(text));
+});
+
+test("SC117 rejects unsafe redirect hops before contacting them and preserves partial bytes", async t => {
+  const root = await fixture(t);
+  for (const [index, location] of [
+    "http://us.aws.cdn.hf.co/object", "https://us.aws.cdn.hf.co.evil.example/object",
+    "https://evil.example/object", "https://127.0.0.1/object", "https://us.aws.cdn.hf.co:8443/object",
+    "https://user:secret@us.aws.cdn.hf.co/object", "https://other.aws.cdn.hf.co/object",
+  ].entries()) {
+    const destination = path.join(root, `denied-${index}.gguf`);
+    let requests = 0;
+    await assert.rejects(downloadVerifiedSc117File({ destination, url: testUrl, asset: tiny("expected"),
+      fetchImpl: async url => {
+        requests++;
+        assert.equal(url, testUrl);
+        return new Response(null, { status: 302, headers: { location } });
+      } }), /sc117_download_redirect_denied/);
+    assert.equal(requests, 1);
+    assert.equal((await stat(destination + ".part")).size, 0);
+    assert.equal(await exists(destination + ".download.json"), true);
+  }
+  let requests = 0;
+  await assert.rejects(downloadVerifiedSc117File({ destination: path.join(root, "loop.gguf"),
+    url: testUrl, asset: tiny("expected"), fetchImpl: async () => {
+      requests++;
+      return new Response(null, { status: 307, headers: { location: testUrl } });
+    } }), /sc117_download_redirect_denied/);
+  assert.equal(requests, 6);
+});
+
 test("checksum errors clean only owned .part; an existing unverified final is never overwritten", async t => {
   const root = await fixture(t);
   const file = path.join(root, "test.bin");
