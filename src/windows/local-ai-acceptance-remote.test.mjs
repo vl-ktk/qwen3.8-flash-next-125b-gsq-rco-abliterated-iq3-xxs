@@ -283,6 +283,8 @@ test("native engine evidence reads the latest fixed owned log, returns only publ
   const safe = normalizeRuntimeEvidence({ native_engine: { ...result, raw: "PRIVATE", unknown_argument: "--private-secret-token", spec: "PRIVATE", prefill: -1, findings: ["PRIVATE", "serve_window_required"] } }).native_engine;
   assert.equal(safe.unknown_argument, "unknown");assert.equal(safe.spec, null);assert.equal(safe.prefill, null);
   assert.deepEqual(safe.findings, ["serve_window_required"]);assert.doesNotMatch(JSON.stringify(safe), /PRIVATE|private-secret/);
+  await writeFile(file, launch + "strata generate: --resident-cpu-experts requires --mmap-experts and a static --expert-profile\r\n");
+  assert.ok((await run()).findings.includes("resident_profile_required"));
   await rename(runtime, path.join(dir, "saved-runtime"));
   await symlink(path.join(dir, "saved-runtime"), runtime, "junction");
   assert.equal((await run()).state, "unavailable", "never follow a redirected native-log directory");

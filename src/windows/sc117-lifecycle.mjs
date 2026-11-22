@@ -140,7 +140,7 @@ export function createSc117StrataEngine({ platform = process.platform, arch = pr
         demandUser();
         const roots = { modelRoot: await resolveModelRoot(), strataRoot: strataInstallRoot(localAppData) };
         const prepared = await validateSc117InferenceReady(roots);
-        const config = sc117ServeConfig(prepared.modelRoot, memoryBytes);
+        const config = sc117ServeConfig(prepared.modelRoot, memoryBytes, prepared.expertProfile);
         const env = sc117PythonEnvironment(prepared.strataRoot, randomBytes(32).toString("hex"));
         context = { prepared, env };
         const before = await command(context, ["runtime", "status", "--profile", PROFILE, "--output", "json"]);

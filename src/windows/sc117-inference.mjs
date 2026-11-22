@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { execFile } from "node:child_process";
 import { lstat, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -37,9 +37,10 @@ export function sc117ResourceBudget(totalMemoryBytes) {
 
 // Runtime understands component:strata-engine and selects the locally verified
 // signed CUDA component, never an executable downloaded from the model repo.
-export function sc117ServeConfig(root, memoryBytes) {
+export function sc117ServeConfig(root, memoryBytes, expertProfile) {
   validateSc117Lock();
   if (!path.isAbsolute(root)) fail("sc117_model_root_invalid");
+  if (typeof expertProfile !== "string" || !path.isAbsolute(expertProfile)) fail("sc117_expert_profile_invalid");
   const budget = sc117ResourceBudget(memoryBytes);
   const first = path.join(root, ...modelLock.files[0].path.split("/"));
   const second = path.join(root, ...modelLock.files[1].path.split("/"));
@@ -51,6 +52,9 @@ export function sc117ServeConfig(root, memoryBytes) {
       // Native IQ packs require a verify window >=2; CUDA defaults to 0.
       // Keep prompt buffers bounded rather than relying on setup's tuning.
       "--spec", "2", "--prefill", "256",
+      // --resident-budget-gib enables resident CPU experts. The engine
+      // requires this static ranking even before it initializes CUDA.
+      "--expert-profile", expertProfile,
       "--resident-budget-gib", String(budget.resident_gib),
       "--vram-reserve-mib", String(budget.vram_reserve_mib),
       "--max-context", String(budget.context_tokens)],
@@ -90,12 +94,25 @@ export async function validateSc117InferenceReady({ modelRoot, strataRoot }) {
   const model = await jsonFile(path.join(modelRoot, "ktk-sc117-install.json"));
   if (model.schema !== 1 || model.status !== "ready" || model.quantization !== "IQ3_XXS" || model.revision !== modelLock.revision || !ID.test(model.nonce ?? "")) fail("sc117_model_not_ready");
   const { python, entry } = await requireStrataTerminal(strataRoot);
+  const profileDirectory = path.join(path.dirname(entry), "data");
+  await requiredDir(profileDirectory);
+  const expertProfile = path.join(profileDirectory, "expert-profile.bin");
+  await requiredFile(expertProfile);
+  const profileInfo = await lstat(expertProfile);
+  if (profileInfo.size !== 196632) fail("sc117_expert_profile_unverified");
+  const profileBytes = await readFile(expertProfile);
+  // Shipped data/expert-profile.bin in the pinned 0.1.63 Control ZIP
+  // SHA-256 2d7cb26aa0c36db65e0d71eafa048227a4098c4b0dd70423d507cdf8f7cba44d.
+  if (createHash("sha256").update(profileBytes).digest("hex") !== "8f59b4aa8873209dff11c11e37bcda9529a1335b724a1afeea37bf6388975baf" ||
+      profileBytes.toString("ascii", 0, 4) !== "STRP" ||
+      [1, 48, 512, 24576, 24576].some((value, index) => profileBytes.readUInt32LE(4 + index * 4) !== value))
+    fail("sc117_expert_profile_unverified");
   for (const dir of [modelRoot, path.join(modelRoot, "IQ3_XXS"), path.join(modelRoot, "mtp"), path.join(modelRoot, "mtp", "rt"),
     path.join(modelRoot, "pack"), path.join(modelRoot, "pack", "tokenizer")]) await requiredDir(dir);
   for (const file of [...modelLock.files.map(f => f.path.startsWith("IQ3_XXS/")
       ? path.join(modelRoot, ...f.path.split("/")) : path.join(modelRoot, "mtp", "rt", path.basename(f.path))),
     ...["native_experts.txt", "index.txt", "dense.bin", "tokenizer/vocab.json", "tokenizer/chat_template.jinja"].map(f => path.join(modelRoot, "pack", f))]) await requiredFile(file);
-  return { modelRoot, strataRoot, python, entry };
+  return { modelRoot, strataRoot, python, entry, expertProfile };
 }
 
 // We do not inherit a broad environment containing unrelated secrets. A fresh
@@ -135,13 +152,15 @@ async function saveOwnedConfig(dir, config, { migrateLegacy = false } = {}) {
     await requiredFile(target);
     const actual = await readFile(target, "utf8");
     if (actual !== expected) {
-      // Only our exact pre-.55 template may be migrated, and only after the
+      // Only our exact pre-.55 or .55-.57 template may be migrated, and only after the
       // caller observed stopped and verified the profile's source path.
-      const legacy = { ...config, args: config.args.filter((_arg, index, args) =>
-        !["--spec", "--prefill"].includes(args[index]) && !["--spec", "--prefill"].includes(args[index - 1])) };
+      const without = (args, names) => args.filter((_arg, index) => !names.includes(args[index]) && !names.includes(args[index - 1]));
+      const previous = { ...config, args: without(config.args, ["--expert-profile"]) };
+      const legacy = { ...previous, args: without(previous.args, ["--spec", "--prefill"]) };
       delete legacy.drafting;
-      if (!migrateLegacy || actual !== JSON.stringify(legacy, null, 2) + "\n") fail("sc117_runtime_config_modified");
-      const backup = path.join(dir, "run-config.pre-native-window.json");
+      const previousMatch = actual === JSON.stringify(previous, null, 2) + "\n";
+      if (!migrateLegacy || (!previousMatch && actual !== JSON.stringify(legacy, null, 2) + "\n")) fail("sc117_runtime_config_modified");
+      const backup = path.join(dir, previousMatch ? "run-config.pre-expert-profile.json" : "run-config.pre-native-window.json");
       try { await writeFile(backup, actual, { flag: "wx", mode: 0o600 }); }
       catch (error) {
         if (error?.code !== "EEXIST") fail("sc117_runtime_config_backup_failed");
@@ -177,7 +196,7 @@ export async function testSc117Inference({ approved = false, platform = process.
   if (platform !== "win32" || arch !== "x64") fail("sc117_inference_windows_x64_required");
   const roots = { modelRoot: modelRoot ?? await getModelRoot(), strataRoot: strataRoot ?? strataInstallRoot(localAppData) };
   const prepared = await validateSc117InferenceReady(roots);
-  const config = sc117ServeConfig(prepared.modelRoot, memoryBytes);
+  const config = sc117ServeConfig(prepared.modelRoot, memoryBytes, prepared.expertProfile);
   const cwd = path.dirname(prepared.entry);
   const apiKey = randomBytes(32).toString("hex");
   const env = pythonEnvironment(prepared.strataRoot, apiKey);

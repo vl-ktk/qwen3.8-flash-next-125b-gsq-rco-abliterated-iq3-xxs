@@ -44,7 +44,8 @@
 - [x] Fresh owner nonce .55 получен, attempt798303… прошла rehash6/inventory, затем **FAILED initial_cuda_test 21:24:21Z**, снова native exit2/EngineDied. Ни generation, ни chat cycles.
 - [x] После failed original-user diagnostic391821…: stopped/status/serve-plan/components ok, новая дата log21:24Z. Не считать .55 успешным startup fix.
 - [x] .56/#132: Windows6/6, Edge/release3/3, exact archive/source/72files; ALEX updated/synced/Updater.56, Worker56. Diagnostic611d98…: latest native log2463bytes, spec2/prefill256 подтверждены, но native error пока вне classifier.
-- [ ] .57 public technical markers/argument mentions only (exclude launcher/values/rawtext): CI/release/install → no-GPU diagnosis → исправить фактическую причину → fresh CUDA owner nonce и реальные ответы.
+- [x] .57/#133: Windows6/6, Edge/release3/3, actual hashes/72files; ALEX.57/Worker57. Diagnostic0e13e… установил resident expert profile requirement (native markers/known flags); pinned generate.cpp4696 return2 при отсутствии --expert-profile.
+- [ ] .58: добавить уже имеющийся shipped Strata profile (196632bytes/pinnedSHA/48x512), exact .55-template migration с отдельным backup в обоих adapter; CI/release/install → read-only source-profile verification/exact old signature → fresh owner CUDA nonce и реальные ответы/два panel cycles.
 - [ ] NVIDIA exit255 и pending reboot учитывать как metadata, не считать доказанной причиной/обязательным reboot. Драйвер/Windows не менять без конкретного основания и отдельного разрешения.
 - [ ] По фактам устранить startup failure, затем новый отдельно подтверждённый настоящий CUDA-ответ и остановка.
 - [ ] Подтвердить два настоящих локальных HTTP-цикла панели: загрузка → вопрос → непустой ответ → выгрузка → повтор. Сохранить actual answers, время, stopped, доступную RAM/VRAM telemetry.
