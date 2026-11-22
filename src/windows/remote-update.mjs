@@ -71,13 +71,13 @@ export function signUpdateRequest(keyText, method, route, body = "", now = Date.
 export async function callLocalUpdater(action, offer, { keyText, fetcher = fetch, port = 18765 } = {}) {
   if (!["update", "status", "resume", "maintenance_preview", "maintenance_apply", "maintenance_status",
     "local_ai_status", "local_ai_preview", "local_ai_install", "local_ai_repair",
-    "acceptance_status", "acceptance_preview", "acceptance_run"].includes(action)) fail("unknown_update_action");
+    "acceptance_status", "acceptance_preview", "acceptance_run", "runtime_diagnostics"].includes(action)) fail("unknown_update_action");
   if (typeof keyText !== "string") fail("updater_not_configured");
   const route = ({ update: "/v1/update", status: "/v1/status", resume: "/v1/resume",
     maintenance_preview: "/v1/maintenance/preview", maintenance_apply: "/v1/maintenance/apply",
     maintenance_status: "/v1/maintenance/status", local_ai_status: "/v1/local-ai/status",
     local_ai_preview: "/v1/local-ai/preview", local_ai_install: "/v1/local-ai/install", local_ai_repair: "/v1/local-ai/repair",
-    acceptance_status: "/v1/cuda-acceptance/status", acceptance_preview: "/v1/cuda-acceptance/preview", acceptance_run: "/v1/cuda-acceptance/run" })[action];
+    acceptance_status: "/v1/cuda-acceptance/status", acceptance_preview: "/v1/cuda-acceptance/preview", acceptance_run: "/v1/cuda-acceptance/run", runtime_diagnostics: "/v1/cuda-acceptance/diagnose" })[action];
   const body = action === "update" ? JSON.stringify(validateUpdateOffer(offer)) :
     action === "maintenance_preview" ? JSON.stringify(validateMaintenancePreview(offer)) :
       action === "maintenance_apply" ? JSON.stringify(validateMaintenanceApply(offer)) :
@@ -88,7 +88,7 @@ export async function callLocalUpdater(action, offer, { keyText, fetcher = fetch
   const response = await fetcher(`http://127.0.0.1:${port}${route}`, {
     method, redirect: "error", body: body || undefined,
     headers: signUpdateRequest(keyText, method, route, body),
-    signal: AbortSignal.timeout(["maintenance_apply", "local_ai_install", "local_ai_repair", "acceptance_run"].includes(action) ? 45000 :
+    signal: AbortSignal.timeout(["maintenance_apply", "local_ai_install", "local_ai_repair", "acceptance_run", "runtime_diagnostics"].includes(action) ? 45000 :
       ["maintenance_preview", "local_ai_preview", "acceptance_preview", "acceptance_status"].includes(action) ? 30000 : 4500),
   }).catch(() => fail("updater_unavailable"));
   if (!response.ok) fail("updater_unavailable");
@@ -199,7 +199,7 @@ export function createUpdaterServer({ keyText, port = 18765, host = "127.0.0.1",
       if (req.headers.host !== `127.0.0.1:${server.address().port}` || req.headers.origin) return reply(403, { error: "forbidden" });
       if (!["/v1/update", "/v1/status", "/v1/resume", "/v1/maintenance/preview", "/v1/maintenance/apply", "/v1/maintenance/status",
         "/v1/local-ai/status", "/v1/local-ai/preview", "/v1/local-ai/install", "/v1/local-ai/repair",
-        "/v1/cuda-acceptance/status", "/v1/cuda-acceptance/preview", "/v1/cuda-acceptance/run"].includes(req.url)) return reply(404, { error: "not_found" });
+        "/v1/cuda-acceptance/status", "/v1/cuda-acceptance/preview", "/v1/cuda-acceptance/run", "/v1/cuda-acceptance/diagnose"].includes(req.url)) return reply(404, { error: "not_found" });
       const method = ["/v1/status", "/v1/maintenance/status", "/v1/local-ai/status", "/v1/cuda-acceptance/status"].includes(req.url) ? "GET" : "POST";
       if (req.method !== method) return reply(405, { error: "method_not_allowed" });
       let size = 0;
@@ -215,6 +215,10 @@ export function createUpdaterServer({ keyText, port = 18765, host = "127.0.0.1",
             return reply(200, await pcAcceptance.status());
           }
           if (state.status === "running" || pcMaintenance?.isBusy?.() || pcLocalAi?.isBusy?.()) return reply(409, { error: "acceptance_busy" });
+          if (req.url.endsWith("/diagnose")) {
+            if (raw.length) return reply(400, { error: "invalid_arguments" });
+            return reply(200, await pcAcceptance.diagnose());
+          }
           if (req.url.endsWith("/preview")) {
             if (raw.length) return reply(400, { error: "invalid_arguments" });
             return reply(200, await pcAcceptance.preview());

@@ -9,7 +9,7 @@ const fail = code => { throw Object.assign(new Error(code), { code }); };
 const invoke = promisify(execFile);
 export function validateAcceptanceJob(job, now = Date.now()) {
   if (!job || Array.isArray(job) || Object.keys(job).sort().join() !== "action,attempt,created_at,expires_at,schema" ||
-      job.schema !== 1 || job.action !== "cuda_manual_acceptance" || !/^[a-f0-9]{32}$/.test(job.attempt ?? "") ||
+      job.schema !== 1 || !["cuda_manual_acceptance", "runtime_diagnostics"].includes(job.action) || !/^[a-f0-9]{32}$/.test(job.attempt ?? "") ||
       !Number.isSafeInteger(job.created_at) || !Number.isSafeInteger(job.expires_at) ||
       job.created_at > now || job.expires_at <= now || job.expires_at - job.created_at > 120000) fail("acceptance_job_invalid_or_expired");
   return job;
@@ -42,7 +42,7 @@ export async function verifyAcceptanceUser(localAppData, { read = regular, invok
 export async function runAcceptanceJob({ platform = process.platform, localAppData = process.env.LOCALAPPDATA,
   programData = process.env.ProgramData, now = Date.now, readJob = regular,
   verifyUser = verifyAcceptanceUser, acquireLock = exclusiveUserLock, run = null,
-  consume = null, report = null, verifyDirectories = null } = {}) {
+  consume = null, report = null, verifyDirectories = null, diagnose = null } = {}) {
   if (platform !== "win32" || !localAppData || !programData || !path.win32.isAbsolute(localAppData) ||
       /\\Windows\\(?:ServiceProfiles|System32\\config\\systemprofile)/i.test(localAppData)) fail("acceptance_interactive_windows_user_required");
   const job = validateAcceptanceJob(JSON.parse(await readJob(path.win32.join(programData, "KTK", "Updater", "public", "cuda-acceptance-job.json"))), now());
@@ -61,7 +61,7 @@ export async function runAcceptanceJob({ platform = process.platform, localAppDa
     if (existing && (!existing.isFile() || existing.isSymbolicLink())) fail("acceptance_file_untrusted");
     const temp = target + "." + job.attempt + ".tmp";
     await writeFile(temp, JSON.stringify({ schema: 1, source: "KTK_user_cuda_acceptance", attempt: job.attempt,
-      at: new Date(now()).toISOString(), ...value }) + "\n", { flag: "wx", mode: 0o600 });
+      at: new Date(now()).toISOString(), ...value, action: job.action }) + "\n", { flag: "wx", mode: 0o600 });
     await rename(temp, target);
   });
   let unlock = null;
@@ -83,6 +83,16 @@ export async function runAcceptanceJob({ platform = process.platform, localAppDa
       await file.close();
     }
     await writeReport({ status: "running", phase: "explicit_owner_acceptance" });
+    if (job.action === "runtime_diagnostics") {
+      phase = "original_user_runtime_diagnostics";
+      await writeReport({ status: "running", phase });
+      const module = diagnose ? null : await import("./runtime/local-ai-acceptance-remote.mjs");
+      const diagnostics = await (diagnose ?? module.readOriginalUserRuntimeDiagnostics)({ localAppData });
+      if (diagnostics?.diagnostics_only !== true || diagnostics.model_started !== false || diagnostics.inference_tested !== false ||
+          !Array.isArray(diagnostics.commands) || diagnostics.commands.length !== 3) fail("acceptance_diagnostics_unverified");
+      await writeReport({ status: "diagnosed", phase, diagnostics });
+      return { status: "diagnosed", attempt: job.attempt, model_started: false, inference_tested: false };
+    }
     const action = run ?? (await import("./runtime/sc117-acceptance.mjs")).runSc117ManualAcceptance;
     const result = await action({ approved: true,
       onStage: value => { phase = value; return writeReport({ status: "running", phase }); } });

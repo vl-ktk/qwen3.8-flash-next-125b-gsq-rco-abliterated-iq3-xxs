@@ -253,6 +253,10 @@ test("CUDA acceptance is an explicit fixed installation test, blocked to read/up
     assert.equal((await f.mcp(installer.access_token, "tools/call", { ...request, arguments: args })).status, 400);
   }
   assert.equal((await f.mcp(installer.access_token, "tools/call", request)).status, 200);
+  const diagnostic = { name: "local_ai_runtime_diagnostics", arguments: {} };
+  for (const auth of [read, updater]) assert.equal((await f.mcp(auth.access_token, "tools/call", diagnostic)).status, 403);
+  assert.equal((await f.mcp(installer.access_token, "tools/call", diagnostic)).status, 200);
+  assert.equal((await f.mcp(installer.access_token, "tools/call", { ...diagnostic, arguments: { start: true } })).status, 400);
   for (const name of ["local_ai_acceptance_prepare", "local_ai_acceptance_status"]) {
     assert.equal((await f.mcp(read.access_token, "tools/call", { name, arguments: {} })).status, 200);
     assert.equal((await f.mcp(read.access_token, "tools/call", { name, arguments: { start: true } })).status, 400);

@@ -13,7 +13,8 @@ const ID = /^[a-f0-9]{32}$/;
 // state-file credentials, arbitrary paths, process controls or model commands.
 export const runtimeEvidencePowerShell = String.raw`
 function Read-KTKRuntimeEvidence([string]$LocalRoot) {
-  $out=@{state='unknown';state_record='unknown';host_log='unknown';host_log_bytes=$null;host_log_at=$null;server_log='unknown';server_log_bytes=$null;server_log_at=$null;findings=@();port_listening=$null}
+  $out=@{state='unknown';state_record='unknown';host_log='unknown';host_log_bytes=$null;host_log_at=$null;server_log='unknown';server_log_bytes=$null;server_log_at=$null;findings=@();port_listening=$null;failure_stage=$null;failure_code=$null}
+  $evidenceStage='directories'
   try {
     $base=Join-Path $LocalRoot 'Strata';$dir=Join-Path $base 'runtime'
     foreach($folder in @($LocalRoot,$base,$dir)) {
@@ -22,6 +23,7 @@ function Read-KTKRuntimeEvidence([string]$LocalRoot) {
       if(-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'untrusted'}
     }
     $out.state='observed'
+    $evidenceStage='state_metadata'
     $state=Join-Path $dir 'ktk-sc117-iq3xxs.json'
     $out.state_record='absent'
     if(Test-Path -LiteralPath $state){
@@ -31,11 +33,13 @@ function Read-KTKRuntimeEvidence([string]$LocalRoot) {
       # Deliberately do not open this file: it contains runtime credentials.
     }
     foreach($kind in @('host','server')) {
+    $evidenceStage=$kind+'_metadata'
     $log=Join-Path $dir ('ktk-sc117-iq3xxs.'+$kind+'.log');$out[$kind+'_log']='absent'
     if(Test-Path -LiteralPath $log){
       $item=Get-Item -LiteralPath $log -Force -ErrorAction Stop
       if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'untrusted'}
       $out[$kind+'_log']='observed';$out[$kind+'_log_bytes']=[long]$item.Length;$out[$kind+'_log_at']=$item.LastWriteTimeUtc.ToString('o')
+      $evidenceStage=$kind+'_read'
       $stream=[IO.File]::Open($log,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
       try {
         $count=[int][Math]::Min(65536,$stream.Length);$tail=''
@@ -61,11 +65,17 @@ function Read-KTKRuntimeEvidence([string]$LocalRoot) {
         cli_arguments_rejected='unrecognized arguments|the following arguments are required'
         parent_exit_cleanup='is gone: stopping the server and leaving'
       }
+      $evidenceStage=$kind+'_patterns'
       $out.findings=@(@($out.findings)+@($patterns.Keys | Where-Object {[regex]::IsMatch($tail,$patterns[$_],[Text.RegularExpressions.RegexOptions]::IgnoreCase,[TimeSpan]::FromMilliseconds(100))}) | Sort-Object -Unique)
       $tail=$null
     }
     }
-  } catch { $out.state=$(if($_.Exception.Message -ceq 'runtime_absent'){'absent'}else{'unavailable'});$out.findings=@() }
+  } catch {
+    $out.state=$(if($_.Exception.Message -ceq 'runtime_absent'){'absent'}else{'unavailable'});$out.findings=@()
+    $out.failure_stage=$evidenceStage;$exception=$_.Exception
+    if($exception.InnerException){$exception=$exception.InnerException}
+    $out.failure_code=$(if($_.Exception.Message -ceq 'untrusted'){'untrusted_path'}elseif($exception -is [UnauthorizedAccessException]){'access_denied'}elseif($exception -is [IO.IOException]){'io_error'}else{'query_failed'})
+  }
   $tcp=[Net.Sockets.TcpClient]::new()
   try { $pending=$tcp.ConnectAsync('127.0.0.1',18764);if($pending.Wait(750)){$out.port_listening=$tcp.Connected} }
   catch { $out.port_listening=$false }
@@ -85,9 +95,78 @@ export function normalizeRuntimeEvidence(value) {
     server_log: state(value.server_log),
     server_log_bytes: Number.isSafeInteger(value.server_log_bytes) && value.server_log_bytes >= 0 ? value.server_log_bytes : null,
     server_log_at: typeof value.server_log_at === "string" && /^\d{4}-\d{2}-\d{2}T[0-9:.]+Z$/.test(value.server_log_at) && Number.isFinite(Date.parse(value.server_log_at)) ? value.server_log_at : null,
+    failure_stage: ["directories", "state_metadata", "host_metadata", "host_read", "host_patterns", "server_metadata", "server_read", "server_patterns"].includes(value.failure_stage) ? value.failure_stage : null,
+    failure_code: ["untrusted_path", "access_denied", "io_error", "query_failed"].includes(value.failure_code) ? value.failure_code : null,
     findings: Array.isArray(value.findings) ? [...new Set(value.findings.filter(x => EVIDENCE_FINDINGS.has(x)))].slice(0, 16) : [],
     port_listening: typeof value.port_listening === "boolean" ? value.port_listening : null,
     runtime_stopped_verified: false, note: "Fixed log signatures and file/port observations only; no state credentials or raw logs read out." };
+}
+
+const DIAGNOSTIC_COMMANDS = Object.freeze([
+  ["runtime_status", ["runtime", "status", "--profile", "ktk-sc117-iq3xxs", "--output", "json"]],
+  ["serve_plan", ["serve", "--profile", "ktk-sc117-iq3xxs", "--plan", "--output", "json"]],
+  ["components_verify", ["components", "verify", "--profile", "ktk-sc117-iq3xxs", "--output", "json"]],
+]);
+const DIAGNOSTIC_MODULES = new Set(["strata_control", "strata_control.runtime", "serve", "serve.server", "psutil", "numpy", "jinja2", "yaml", "regex", "requests", "PIL", "zstandard", "cryptography", "cffi", "nacl", "tokenizers", "transformers", "huggingface_hub"]);
+const RUNTIME_STATES = new Set(["stopped", "starting", "ready", "failed", "stale", "unknown"]);
+function diagnosticText(text) {
+  const patterns = { python_dependency_missing: /ModuleNotFoundError|No module named|missing packages the API server needs/i, python_import_failed: /ImportError|cannot import name/i,
+    required_file_missing: /FileNotFoundError|WinError 2\D/i, access_denied: /PermissionError|Access is denied|WinError 5\D/i,
+    windows_dll_missing: /0xC0000135|3221225781|-1073741515|WinError 126\D|DLL load failed/i,
+    cuda_out_of_memory: /CUDA_ERROR_OUT_OF_MEMORY|cudaErrorMemoryAllocation|out of memory/i,
+    cuda_driver_incompatible: /CUDA driver version is insufficient|unsupported display driver|cudaErrorInsufficientDriver/i,
+    cli_arguments_rejected: /unrecognized arguments|the following arguments are required/i,
+    component_integrity_failed: /signature.*(?:invalid|does not verify)|does not match.*SHA-256|integrity/i,
+    engine_component_missing: /no engine package|no usable engine|missing engine|component folder holds no/i,
+    runtime_private_state_denied: /runtime.*(?:not private|owner-only)|cannot read the permissions/i };
+  return { findings: Object.entries(patterns).filter(([, pattern]) => pattern.test(text)).map(([name]) => name),
+    missing_modules: [...new Set([...text.matchAll(/No module named ['"]([A-Za-z0-9_.]{1,64})['"]/g)].map(x => x[1]).filter(x => DIAGNOSTIC_MODULES.has(x)))].slice(0, 8) };
+}
+
+export function normalizeUserRuntimeDiagnostics(value) {
+  if (!value || value.diagnostics_only !== true || value.model_started !== false || value.inference_tested !== false ||
+      !Array.isArray(value.commands) || value.commands.length !== DIAGNOSTIC_COMMANDS.length) return null;
+  const commands = value.commands.map((item, index) => ({ name: DIAGNOSTIC_COMMANDS[index][0],
+    ok: item?.name === DIAGNOSTIC_COMMANDS[index][0] && item.ok === true,
+    exit_code: Number.isInteger(item?.exit_code) && item.exit_code >= 0 && item.exit_code <= 0xffffffff ? item.exit_code : null,
+    state: RUNTIME_STATES.has(item?.state) ? item.state : "unknown",
+    findings: Array.isArray(item?.findings) ? item.findings.filter(x => [...EVIDENCE_FINDINGS, "component_integrity_failed", "engine_component_missing", "runtime_private_state_denied"].includes(x)).slice(0, 16) : [],
+    missing_modules: Array.isArray(item?.missing_modules) ? item.missing_modules.filter(x => DIAGNOSTIC_MODULES.has(x)).slice(0, 8) : [] }));
+  return { diagnostics_only: true, model_started: false, inference_tested: false, commands,
+    runtime_stopped_observed: commands[0].ok && commands[0].state === "stopped",
+    user_runtime_evidence: normalizeRuntimeEvidence(value.user_runtime_evidence) };
+}
+
+// Only the limited original-user helper calls this. Fixed read-only CLI plans
+// and validation; no start, verify-generation, load, stop, repair or download.
+export async function readOriginalUserRuntimeDiagnostics({ localAppData = process.env.LOCALAPPDATA,
+  invokeCommand = invoke, prepare = null } = {}) {
+  const api = await import("./sc117-inference.mjs");
+  const prepared = prepare ? await prepare() : await api.validateSc117InferenceReady({ modelRoot: await api.findSc117ReadyRoot(),
+    strataRoot: (await import("./strata-installer.mjs")).strataInstallRoot(localAppData) });
+  const env = api.sc117PythonEnvironment(prepared.strataRoot, randomBytes(32).toString("hex"));
+  const commands = [];
+  for (const [name, args] of DIAGNOSTIC_COMMANDS) {
+    let result, code = 0;
+    try { result = await invokeCommand(prepared.python, [prepared.entry, ...args], { cwd: path.dirname(prepared.entry), env,
+      shell: false, windowsHide: true, timeout: 60000, maxBuffer: 512 * 1024, encoding: "utf8" }); }
+    catch (error) { code = Number.isInteger(error?.code) ? error.code : null; result = { stdout: error?.stdout ?? "", stderr: error?.stderr ?? "" }; }
+    let doc;
+    try { doc = JSON.parse(String(result.stdout).replace(/^\uFEFF/, "")); } catch { doc = null; }
+    const text = String(result.stdout).slice(0, 524288) + "\n" + String(result.stderr ?? "").slice(0, 65536);
+    commands.push({ name, ok: code === 0 && doc?.schema_version === 1 && doc.ok === true, exit_code: code,
+      state: RUNTIME_STATES.has(doc?.state) ? doc.state : "unknown", ...diagnosticText(text) });
+  }
+  let evidence = null;
+  try {
+    const script = runtimeEvidencePowerShell + "\nRead-KTKRuntimeEvidence '" + localAppData.replaceAll("'", "''") + "' | ConvertTo-Json -Depth 5 -Compress";
+    const ps = path.win32.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const result = await invokeCommand(ps, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
+      { shell: false, windowsHide: true, timeout: 10000, maxBuffer: 8192, encoding: "utf8" });
+    evidence = JSON.parse(result.stdout);
+  } catch { /* Commands still provide bounded diagnostic evidence. */ }
+  return normalizeUserRuntimeDiagnostics({ diagnostics_only: true, model_started: false, inference_tested: false,
+    commands, user_runtime_evidence: evidence });
 }
 export function validateAcceptanceConfirmation(args) {
   if (!args || Array.isArray(args) || Object.keys(args).sort().join() !== "confirmation,plan_id" ||
@@ -111,6 +190,16 @@ export function createAcceptanceController({ inspectPreparation = inspectKtkUser
   };
   return {
     status, isBusy: () => busy,
+    async diagnose() {
+      if (busy) fail("acceptance_busy");
+      busy = true;
+      try {
+        await ready();
+        const attempt = newId();if (!ID.test(attempt)) fail("acceptance_nonce_unavailable");
+        await queue({ schema: 1, action: "runtime_diagnostics", attempt, created_at: now(), expires_at: now() + 120000 });
+        return { status: "queued", attempt, diagnostics_only: true, starts_model: false, completion_verified: false };
+      } finally { busy = false; }
+    },
     async preview() {
       if (busy) fail("acceptance_busy");
       await ready();
@@ -143,7 +232,7 @@ export function createAcceptanceController({ inspectPreparation = inspectKtkUser
 }
 
 export async function queueKtkAcceptanceJob(job, { dataRoot, invokeCommand = invoke } = {}) {
-  if (job?.schema !== 1 || job.action !== "cuda_manual_acceptance" || !ID.test(job.attempt ?? "") ||
+  if (job?.schema !== 1 || !["cuda_manual_acceptance", "runtime_diagnostics"].includes(job.action) || !ID.test(job.attempt ?? "") ||
       !Number.isSafeInteger(job.created_at) || !Number.isSafeInteger(job.expires_at) ||
       job.expires_at <= job.created_at || job.expires_at - job.created_at > 120000 ||
       Object.keys(job).sort().join() !== "action,attempt,created_at,expires_at,schema") fail("acceptance_job_invalid");
@@ -193,7 +282,8 @@ export async function inspectKtkAcceptanceTask({ invokeCommand = invoke } = {}) 
       if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $item.Length -gt 4096 -or $item.Length -lt 1) { throw 'acceptance_report_untrusted' };
       $out.report=Get-Content -LiteralPath $file -Raw|ConvertFrom-Json;
       $job=Get-Content -LiteralPath (Join-Path $env:ProgramData 'KTK\\Updater\\public\\cuda-acceptance-job.json') -Raw|ConvertFrom-Json;
-      if ($out.report.attempt -cne $job.attempt) { $out.report=$null };
+      $out.job_action=[string]$job.action;
+      if ($out.report.attempt -cne $job.attempt -or ($job.action -ceq 'runtime_diagnostics' -and $out.report.action -cne $job.action)) { $out.report=$null };
     };
     $out|ConvertTo-Json -Depth 6 -Compress`;
   const sys = process.env.SystemRoot ?? "C:\\Windows";
@@ -210,13 +300,18 @@ export async function inspectKtkAcceptanceTask({ invokeCommand = invoke } = {}) 
     const r = raw.report;
     if (!r) return base;
     if (r.schema !== 1 || r.source !== "KTK_user_cuda_acceptance" || !ID.test(r.attempt ?? "") ||
-        !["running", "passed", "failed"].includes(r.status) || typeof r.at !== "string" ||
+        !["running", "passed", "failed", "diagnosed"].includes(r.status) || typeof r.at !== "string" ||
         !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(r.at) || !Number.isFinite(Date.parse(r.at))) fail("acceptance_report_untrusted");
     const value = { ...base, status: r.status, attempt: r.attempt, reported_at: r.at,
       phase: /^[a-z0-9_]{1,64}$/.test(r.phase ?? "") ? r.phase : "unknown" };
     if (r.status === "failed") return { ...value, code: /^(?:sc117|acceptance)_[a-z0-9_]{1,80}$/.test(r.code ?? "") ? r.code : "acceptance_failed", runtime_state: "unknown" };
+    if (r.status === "diagnosed") {
+      const diagnostics = normalizeUserRuntimeDiagnostics(r.diagnostics);
+      if (r.action !== "runtime_diagnostics" || !diagnostics) fail("acceptance_report_untrusted");
+      return { ...value, diagnostics, inference_verified: false };
+    }
     if (r.status !== "passed") return value;
-    if (r.inference_verified !== true || r.backend !== "cuda" || r.runtime_state !== "stopped" || r.assets_sha256_verified !== 6 ||
+    if (r.action === "runtime_diagnostics" || raw.job_action === "runtime_diagnostics" || r.inference_verified !== true || r.backend !== "cuda" || r.runtime_state !== "stopped" || r.assets_sha256_verified !== 6 ||
         r.cuda_engine?.version !== "0.1.63" || !["cuda12", "cuda13"].includes(r.cuda_engine.variant) ||
         !Array.isArray(r.manual_cycles) || r.manual_cycles.length !== 2 || r.manual_cycles.some((c, i) =>
           c.cycle !== i + 1 || c.runtime_state !== "stopped" || typeof c.response !== "string" || !c.response.trim() || c.response.length > 256)) fail("acceptance_report_untrusted");

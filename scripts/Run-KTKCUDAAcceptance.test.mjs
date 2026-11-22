@@ -84,3 +84,13 @@ test("unverified or failed stop results cannot become successful receipts", asyn
   assert.equal(f.reports.at(-1).status, "failed");
   assert.equal(f.reports.at(-1).runtime_state, "unknown");
 });
+
+test("diagnostic action consumes a fresh request and cannot enter the GPU action", async () => {
+  const commands = ["runtime_status", "serve_plan", "components_verify"].map(name => ({ name, ok: true, exit_code: 0, state: "stopped", findings: [], missing_modules: [] }));
+  const f = fixture({ readJob: async () => JSON.stringify({ ...job, action: "runtime_diagnostics" }),
+    diagnose: async () => ({ diagnostics_only: true, model_started: false, inference_tested: false, commands }) });
+  assert.equal((await runAcceptanceJob(f.options)).status, "diagnosed");
+  assert.ok(!f.calls.includes("gpu"));
+  assert.equal(f.reports.at(-1).status, "diagnosed");
+  assert.equal(f.reports.at(-1).diagnostics.model_started, false);
+});
