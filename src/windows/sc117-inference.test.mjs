@@ -22,6 +22,7 @@ async function fixture(t) {
   await make(path.join(modelRoot, "ktk-sc117-install.json"), JSON.stringify({ schema: 1, status: "ready", revision: modelLock.revision, quantization: "IQ3_XXS", nonce: "d".repeat(32) }));
   await make(path.join(strataRoot, "terminal", "0.1.63", "python", "python.exe"));
   await make(path.join(strataRoot, "terminal", "0.1.63", "strata.py"));
+  await make(path.join(strataRoot, "terminal", "0.1.63", "data", "expert-profile.bin"), await readFile(new URL("./fixtures/strata-0.1.63-expert-profile.bin", import.meta.url)));
   for (const file of modelLock.files) await make(file.path.startsWith("IQ3_XXS/")
     ? path.join(modelRoot, ...file.path.split("/")) : path.join(modelRoot, "mtp", "rt", path.basename(file.path)));
   for (const file of ["native_experts.txt", "index.txt", "dense.bin", "tokenizer/vocab.json", "tokenizer/chat_template.jinja"])
@@ -34,7 +35,7 @@ test("Block D --plan is read-only, loopback, offline and bounded", () => {
   assert.equal(plan.status, "planned_no_changes");
   assert.equal(plan.endpoint, "http://127.0.0.1:18764");
   assert.deepEqual(plan.concurrency, { parallel: 1, max_queue: 0 });
-  const cfg = sc117ServeConfig(path.resolve("fixture"), 64 * 2 ** 30);
+  const cfg = sc117ServeConfig(path.resolve("fixture"), 64 * 2 ** 30, path.resolve("strata/data/expert-profile.bin"));
   assert.equal(cfg.exe, "component:strata-engine");
   assert.equal(cfg.offline, true);
   assert.equal(cfg.host, "127.0.0.1");
@@ -49,6 +50,7 @@ test("Block D --plan is read-only, loopback, offline and bounded", () => {
   assert.equal(cfg.args[cfg.args.indexOf("--spec") + 1], "2");
   assert.equal(cfg.args[cfg.args.indexOf("--prefill") + 1], "256");
   assert.equal(cfg.drafting, "mtp");
+  assert.equal(cfg.args[cfg.args.indexOf("--expert-profile") + 1], path.resolve("strata/data/expert-profile.bin"));
 });
 
 test("memory budget retains RAM headroom even on smaller systems", () => {
@@ -201,9 +203,9 @@ test("Strata response must be valid JSON and indicate success", async () => {
 
 test("exact legacy native config migrates only explicitly, preserving rollback and refusing edits", async t => {
   const f = await fixture(t), dir = path.join(f.modelRoot, "ktk-runtime");
-  const config = sc117ServeConfig(f.modelRoot, 64 * 2 ** 30);
+  const config = sc117ServeConfig(f.modelRoot, 64 * 2 ** 30, path.join(f.strataRoot, "terminal", "0.1.63", "data", "expert-profile.bin"));
   const legacy = { ...config, args: config.args.filter((_arg, index, args) =>
-    !["--spec", "--prefill"].includes(args[index]) && !["--spec", "--prefill"].includes(args[index - 1])) };
+    !["--spec", "--prefill", "--expert-profile"].includes(args[index]) && !["--spec", "--prefill", "--expert-profile"].includes(args[index - 1])) };
   delete legacy.drafting;
   const prior = JSON.stringify(legacy, null, 2) + "\n";
   await mkdir(dir);const target = path.join(dir, "run-config.json");await writeFile(target, prior);
@@ -220,4 +222,28 @@ test("exact legacy native config migrates only explicitly, preserving rollback a
   await writeFile(path.join(dir, "run-config.pre-native-window.json"), "foreign backup");
   await assert.rejects(saveSc117OwnedConfig(dir, config, { migrateLegacy: true }), /backup_modified/);
   assert.equal(await readFile(target, "utf8"), prior);
+});
+
+test("resident budget uses the verified shipped 48x512 profile and rejects corruption", async t => {
+  const f = await fixture(t);const ready = await validateSc117InferenceReady(f);
+  assert.equal(ready.expertProfile, path.join(f.strataRoot, "terminal", "0.1.63", "data", "expert-profile.bin"));
+  const config = sc117ServeConfig(f.modelRoot, 64 * 2 ** 30, ready.expertProfile);
+  assert.equal(config.args[config.args.indexOf("--expert-profile") + 1], ready.expertProfile);
+  assert.throws(() => sc117ServeConfig(f.modelRoot, 64 * 2 ** 30, "relative.bin"), /expert_profile_invalid/);
+  const original = await readFile(ready.expertProfile);original[100] ^= 1;await writeFile(ready.expertProfile, original);
+  await assert.rejects(validateSc117InferenceReady(f), /expert_profile_unverified/);
+});
+
+test(".55 config adds only the pinned profile with its own rollback backup", async t => {
+  const f = await fixture(t);const ready = await validateSc117InferenceReady(f);
+  const config = sc117ServeConfig(f.modelRoot, 64 * 2 ** 30, ready.expertProfile);
+  const previous = { ...config, args: config.args.filter((_arg, index, args) => args[index] !== "--expert-profile" && args[index - 1] !== "--expert-profile") };
+  const old = JSON.stringify(previous, null, 2) + "\n";
+  const dir = path.join(f.modelRoot, "ktk-runtime");await mkdir(dir);
+  await writeFile(path.join(dir, "run-config.json"), old);
+  await writeFile(path.join(dir, "run-config.pre-native-window.json"), "existing older backup");
+  await saveSc117OwnedConfig(dir, config, { migrateLegacy: true });
+  assert.equal(await readFile(path.join(dir, "run-config.pre-expert-profile.json"), "utf8"), old);
+  assert.equal(await readFile(path.join(dir, "run-config.pre-native-window.json"), "utf8"), "existing older backup");
+  assert.deepEqual(JSON.parse(await readFile(path.join(dir, "run-config.json"), "utf8")), config);
 });

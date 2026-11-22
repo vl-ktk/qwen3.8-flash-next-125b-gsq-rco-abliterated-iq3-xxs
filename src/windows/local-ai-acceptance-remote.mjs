@@ -207,7 +207,7 @@ const NATIVE_ARGUMENTS = new Set(["--serve", "--pack", "--native", "--ple-gguf",
   "--max-tokens", "--min-tokens", "--tail-role-token", "--draft", "--draft-conf", "--vision", "--layer-split",
   "--split-skip-if-fits", "--vram-elastic", "--vram-segment-mib", "--draft-costs", "--draft-costs-key", "--peer-device",
   "--shared-expert-arena", "--batch-telemetry", "--session-save-reclaim", "--slot-save-path",
-  "--expert-cache", "--expert-profile", "--no-pool", "--no-capture", "--resident-experts", "--mmap-experts",
+  "--expert-cache", "--expert-profile", "--no-pool", "--no-capture", "--resident-experts", "--resident-cpu-experts", "--mmap-experts",
   "--kv", "--native-head-gguf", "--native-dense-gguf", "--native-ple-key", "--no-ple", "--stream-token"]);
 const NATIVE_ERROR_MARKERS = new Set(["cpu", "avx2", "avx512", "native", "pack", "model", "gguf", "architecture", "tensor",
   "expert", "experts", "profile", "cache", "mtp", "draft", "spec", "prefill", "cuda", "device", "driver", "memory",
@@ -217,7 +217,7 @@ const NATIVE_ERROR_MARKERS = new Set(["cpu", "avx2", "avx512", "native", "pack",
 const NATIVE_FINDINGS = new Set(["arguments_rejected", "serve_window_required", "native_iq_window_required", "sampling_resource_invalid",
   "native_source_rejected", "native_ple_required", "native_head_rejected", "native_pack_mismatch", "cpu_avx2_required",
   "cpu_avx512_required", "gpu_device_unavailable", "cuda_api_failed", "cuda_out_of_memory", "windows_commit_limit",
-  "draft_head_does_not_fit", "pack_load_failed", "model_family_unsupported"]);
+  "draft_head_does_not_fit", "pack_load_failed", "model_family_unsupported", "resident_profile_required"]);
 export const nativeEvidencePowerShell = String.raw`
 function Read-KTKNativeEvidence([string]$ModelRoot) {
   $out=@{state='unknown';log_bytes=$null;log_at=$null;launch_observed=$false;spec=$null;prefill=$null;unknown_argument='none';findings=@();error_markers=@();argument_mentions=@()}
@@ -249,6 +249,7 @@ function Read-KTKNativeEvidence([string]$ModelRoot) {
     $patterns=@{
       arguments_rejected='(?:unknown|unrecognized|invalid) (?:argument|option|parameter)'
       serve_window_required='strata serve: needs --spec T and --prefill CHUNK'
+      resident_profile_required='--resident-cpu-experts requires --mmap-experts and a static --expert-profile'
       native_iq_window_required='is a native [(]IQ[)] pack: it needs --native SHARD1, --spec T'
       sampling_resource_invalid='strata generate: invalid sampling or resource parameter'
       native_source_rejected='(?m)^strata generate: --native [^\r\n]{1,2048}: '
