@@ -16,8 +16,8 @@ $updaterUpgradeOnly = $Version -in @('0.18.34','0.18.35','0.18.36','0.18.38','0.
 $diagnosticOnly = $Version -ceq '0.18.37'
 # 0.18.41 only synchronizes the existing trusted interactive task runner to
 # the audited no-inference payload and retries its SAME approved repair job.
-# Version 0.18.43 refreshes the user runner without queueing or starting work.
-$userRunnerOnly = $Version -in @('0.18.41','0.18.43')
+# Versions 0.18.43/44 refresh the user runner without queueing or starting work.
+$userRunnerOnly = $Version -in @('0.18.41','0.18.43','0.18.44')
 # The already-installed 0.18.12 updater launches PowerShell with an explicit
 # limited environment and no PATH. Repair native command lookup INSIDE the
 # verified payload so a remote 0.18.12 -> 0.18.16 update can find sc.exe,

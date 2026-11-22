@@ -85,12 +85,34 @@ const ensureDirectory = async file => {
   return info;
 };
 
-const downloadHosts = name => name === "huggingface.co" || name === "cdn-lfs.hf.co" || name === "cdn-lfs-us-1.hf.co" || name === "cas-bridge.xethub.hf.co" || name === "cas-server.xethub.hf.co";
+// The pinned HF resolver currently delivers SC117 through this exact AWS CDN
+// host. Never use a wildcard: validate every hop before sending a request.
+const downloadHosts = name => name === "huggingface.co" || name === "us.aws.cdn.hf.co" || name === "cdn-lfs.hf.co" || name === "cdn-lfs-us-1.hf.co" || name === "cas-bridge.xethub.hf.co" || name === "cas-server.xethub.hf.co";
+function assertDownloadUrl(value) {
+  let parsed;
+  try { parsed = new URL(value); } catch { fail("sc117_download_redirect_denied"); }
+  if (parsed.protocol !== "https:" || !downloadHosts(parsed.hostname) || parsed.username || parsed.password || parsed.port) fail("sc117_download_redirect_denied");
+  return parsed;
+}
 function assertDownloadResponse(response) {
   if (!response?.url) return; // Test response fixtures have no final URL.
-  let parsed;
-  try { parsed = new URL(response.url); } catch { fail("sc117_download_redirect_denied"); }
-  if (parsed.protocol !== "https:" || !downloadHosts(parsed.hostname)) fail("sc117_download_redirect_denied");
+  assertDownloadUrl(response.url);
+}
+
+async function fetchSc117Response(url, options, fetchImpl) {
+  let current = assertDownloadUrl(url).href;
+  for (let hop = 0; hop <= 5; hop++) {
+    const response = await fetchImpl(current, { ...options, redirect: "manual" });
+    assertDownloadResponse(response);
+    if (![301, 302, 303, 307, 308].includes(response.status)) return response;
+    const location = response.headers?.get?.("location");
+    // Release redirect bodies without reading file data or signed URL values.
+    await response.body?.cancel();
+    if (!location || hop === 5) fail("sc117_download_redirect_denied");
+    let next;
+    try { next = new URL(location, current); } catch { fail("sc117_download_redirect_denied"); }
+    current = assertDownloadUrl(next.href).href;
+  }
 }
 
 // This downloader writes only the named .part file. Interruption preserves it;
@@ -100,6 +122,7 @@ export async function downloadVerifiedSc117File({ asset, destination, url, fetch
   if (!asset || typeof asset.bytes !== "number" || !Number.isSafeInteger(asset.bytes) || asset.bytes <= 0 || !HEX64.test(asset.sha256 ?? "") || !path.isAbsolute(destination)) fail("sc117_invalid_download_contract");
   const requestUrl = new URL(url);
   if (requestUrl.protocol !== "https:" || requestUrl.hostname !== "huggingface.co" || !requestUrl.pathname.startsWith(`/${SOURCE}/resolve/${REVISION}/`)) fail("sc117_asset_untrusted");
+  assertDownloadUrl(requestUrl.href);
   const ready = await ensureRegular(destination);
   if (ready) {
     if (ready.size !== asset.bytes || await hashSc117File(destination) !== asset.sha256) fail("sc117_existing_file_invalid");
@@ -133,10 +156,11 @@ export async function downloadVerifiedSc117File({ asset, destination, url, fetch
     if (signal?.aborted) throw signal.reason?.code ? signal.reason : Object.assign(new Error("sc117_download_interrupted"), { code: "sc117_download_interrupted" });
     let response;
     try {
-      response = await fetchImpl(url, { redirect: "follow", headers: { "Range": `bytes=${offset}-`, "Accept-Encoding": "identity" },
-        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(2 * 60 * 60 * 1000)]) : AbortSignal.timeout(2 * 60 * 60 * 1000) });
-    } catch {
+      response = await fetchSc117Response(url, { headers: { "Range": `bytes=${offset}-`, "Accept-Encoding": "identity" },
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(2 * 60 * 60 * 1000)]) : AbortSignal.timeout(2 * 60 * 60 * 1000) }, fetchImpl);
+    } catch (error) {
       if (signal?.aborted && signal.reason?.code) throw signal.reason;
+      if (error?.code === "sc117_download_redirect_denied") throw error;
       fail("sc117_download_interrupted");
     }
     assertDownloadResponse(response);
