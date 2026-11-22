@@ -157,7 +157,8 @@ export function createSc117StrataEngine({ platform = process.platform, arch = pr
         throw error;
       }
       let started;
-      try { started = await command(context, ["runtime", "start", "--profile", PROFILE, "--wait", "900", "--shutdown-timeout", "30", "--output", "json"], 950000); }
+      try { started = await command(context, ["runtime", "start", "--profile", PROFILE, "--die-with-pid", String(process.pid),
+        "--wait", "900", "--shutdown-timeout", "30", "--output", "json"], 950000); }
       catch { fail("sc117_lifecycle_start_unconfirmed_manual_attention_required"); }
       return { ...identity(started), context };
     },
