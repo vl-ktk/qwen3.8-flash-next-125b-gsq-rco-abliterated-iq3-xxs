@@ -17,7 +17,10 @@ const rebootSources = raw => bool(raw.pending_reboot) === true ? list(raw.pendin
 const GPU_PROBE_REASONS = new Set(["nvidia_smi_timeout", "nvidia_smi_access_denied", "nvidia_smi_nonzero_exit",
   "nvidia_smi_failed", "nvidia_nvml_driver_mismatch", "nvidia_nvml_library_unavailable",
   "nvidia_nvml_permission_denied", "nvidia_nvml_no_devices", "nvidia_nvml_initialization_failed",
-  "invalid_gpu_output", "not_attempted"]);
+  "nvidia_smi_invalid_arguments", "nvidia_smi_unsupported_operation", "nvidia_smi_query_not_found",
+  "nvidia_gpu_external_power_issue", "nvidia_driver_not_loaded", "nvidia_gpu_interrupt_issue",
+  "nvidia_nvml_unsupported_function", "nvidia_gpu_inforom_corrupted", "nvidia_gpu_inaccessible",
+  "nvidia_internal_driver_error", "invalid_gpu_output", "not_attempted"]);
 const gpuAttempts = raw => list(raw?.attempts, 2).filter(a => record(a) && ["system32", "nvsmi"].includes(a.location))
   .map(a => ({ location: a.location,
     full_reason: GPU_PROBE_REASONS.has(a.full_reason) ? a.full_reason : "unknown",

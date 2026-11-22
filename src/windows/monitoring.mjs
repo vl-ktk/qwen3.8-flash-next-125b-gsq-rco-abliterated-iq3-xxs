@@ -7,6 +7,16 @@ const invokeNvidia = promisify(execFile);
 const MIB = 1024 * 1024;
 const GPU_FIELDS = ["index", "name", "driver_version", "utilization.gpu", "memory.total", "memory.used", "temperature.gpu"];
 const GPU_IDENTITY_FIELDS = ["index", "name", "driver_version", "memory.total"];
+// nvidia-smi's documented fixed return codes (NVIDIA System Management
+// Interface). Codes are safe diagnostic categories, never driver stderr.
+const NVIDIA_EXIT_REASONS = new Map([
+  [2, "nvidia_smi_invalid_arguments"], [3, "nvidia_smi_unsupported_operation"],
+  [4, "nvidia_nvml_permission_denied"], [6, "nvidia_smi_query_not_found"],
+  [8, "nvidia_gpu_external_power_issue"], [9, "nvidia_driver_not_loaded"],
+  [10, "nvidia_gpu_interrupt_issue"], [12, "nvidia_nvml_library_unavailable"],
+  [13, "nvidia_nvml_unsupported_function"], [14, "nvidia_gpu_inforom_corrupted"],
+  [15, "nvidia_gpu_inaccessible"], [255, "nvidia_internal_driver_error"],
+]);
 
 const toNumber = value => {
   if (value === null || value === undefined || value === "" || value === "N/A" || value === "[Not Supported]") return null;
@@ -74,6 +84,7 @@ function nvidiaFailureReason(error) {
     if (/insufficient permissions|permission denied|not permitted/i.test(stderr)) return "nvidia_nvml_permission_denied";
     if (/no devices were found/i.test(stderr)) return "nvidia_nvml_no_devices";
     if (/couldn't communicate with the nvidia driver|failed to initialize nvml/i.test(stderr)) return "nvidia_nvml_initialization_failed";
+    if (NVIDIA_EXIT_REASONS.has(error.code)) return NVIDIA_EXIT_REASONS.get(error.code);
     return "nvidia_smi_nonzero_exit";
   }
   return "nvidia_smi_failed";

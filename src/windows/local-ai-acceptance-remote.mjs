@@ -47,6 +47,29 @@ function Read-KTKRuntimeEvidence([string]$LocalRoot) {
       TypeError='type_error';UnboundLocalError='unbound_local_error';UnicodeDecodeError='unicode_decode_error'
       UnicodeEncodeError='unicode_encode_error';UnicodeError='unicode_error';ValidationError='validation_error'
       ValueError='value_error';VisionNoRoom='vision_no_room'
+      AcquisitionRefused='strata_acquisition_refused';AddBuildError='strata_add_build_error'
+      ApplyError='strata_apply_error';BadBody='strata_bad_body';Busy='strata_busy'
+      Cancelled='strata_cancelled';CertificateProblem='strata_certificate_problem'
+      ChecksumMismatch='strata_checksum_mismatch';ClientGone='strata_client_gone'
+      ComponentError='strata_component_error';ComponentProblem='strata_component_problem'
+      ContextOverflow='strata_context_overflow';DraftingError='strata_drafting_error'
+      EngineIntegrityError='strata_engine_integrity_error';EngineMissing='strata_engine_missing'
+      EngineNonFinite='strata_engine_nonfinite';EngineStarting='strata_engine_starting'
+      EngineStuck='strata_engine_stuck';FeedError='strata_feed_error';GpuBusy='strata_gpu_busy'
+      ImageJobFailed='strata_image_job_failed';ImageRequestError='strata_image_request_error'
+      MeasurementError='strata_measurement_error';ModelBusy='strata_model_busy'
+      MoveError='strata_move_error';NetFailure='strata_net_failure'
+      OfflineError='strata_offline_error';OfflineViolation='strata_offline_violation'
+      PresetError='strata_preset_error';ProfileError='strata_profile_error'
+      QueueCancelled='strata_queue_cancelled';QueueWaitExpired='strata_queue_wait_expired'
+      ReadinessError='strata_readiness_error';Rejected='strata_rejected'
+      ReplicaConfigError='strata_replica_config_error';ResponsesError='strata_responses_error'
+      ServerStopping='strata_server_stopping';SessionRefused='strata_session_refused'
+      SignatureError='strata_signature_error';StartFailed='strata_start_failed'
+      StructuredOutputError='strata_structured_output_error';TemplateRequestError='strata_template_request_error'
+      TransferError='strata_transfer_error';TransportError='strata_transport_error'
+      Unavailable='strata_unavailable';Unreachable='strata_unreachable'
+      UnsafeArchive='strata_unsafe_archive';UpdateError='strata_update_error'
     }
     foreach($kind in @('host','server')) {
     $evidenceStage=$kind+'_metadata'
@@ -96,10 +119,11 @@ function Read-KTKRuntimeEvidence([string]$LocalRoot) {
       if($trace.Count -gt 0){
         $out[$kind+'_python_exception']='unclassified'
         $last=$tail.Substring($trace[$trace.Count-1].Index)
-        $exceptionLines=[regex]::Matches($last,'(?m)^(?:[A-Za-z_][A-Za-z_0-9]*[.]){0,2}([A-Za-z_][A-Za-z_0-9]*)[ \t]*(?::[^\r\n]*|)$',[Text.RegularExpressions.RegexOptions]::None,[TimeSpan]::FromMilliseconds(100))
+        $exceptionLines=[regex]::Matches($last,'(?m)^[ \t|]*(?:[A-Za-z_][A-Za-z_0-9]*[.]){0,2}([A-Za-z_][A-Za-z_0-9]*)[ \t]*(?::[^\r\n]*|)$',[Text.RegularExpressions.RegexOptions]::None,[TimeSpan]::FromMilliseconds(100))
         foreach($line in $exceptionLines){
           $candidate=$line.Groups[1].Value
           if($pythonClasses.ContainsKey($candidate)){$out[$kind+'_python_exception']=$pythonClasses[$candidate]}
+          elseif($candidate -cmatch '(Error|Exception|Failure|Failed|Refused|Cancelled|Unavailable|Rejected|Stopped)$'){$out[$kind+'_python_exception']='unclassified'}
         }
       }
       $tail=$null
@@ -128,7 +152,18 @@ const PYTHON_EXCEPTION_CLASSES = new Set(["none", "unknown", "unclassified", "as
   "indentation_error", "index_error", "key_error", "lookup_error", "memory_error", "module_not_found_error", "name_error",
   "not_implemented_error", "os_error", "permission_error", "recursion_error", "runtime_error", "syntax_error", "system_exit",
   "tab_error", "timeout_error", "timeout_expired", "type_error", "unbound_local_error", "unicode_decode_error",
-  "unicode_encode_error", "unicode_error", "validation_error", "value_error", "vision_no_room"]);
+  "unicode_encode_error", "unicode_error", "validation_error", "value_error", "vision_no_room",
+  "strata_acquisition_refused", "strata_add_build_error", "strata_apply_error", "strata_bad_body", "strata_busy",
+  "strata_cancelled", "strata_certificate_problem", "strata_checksum_mismatch", "strata_client_gone",
+  "strata_component_error", "strata_component_problem", "strata_context_overflow", "strata_drafting_error",
+  "strata_engine_integrity_error", "strata_engine_missing", "strata_engine_nonfinite", "strata_engine_starting",
+  "strata_engine_stuck", "strata_feed_error", "strata_gpu_busy", "strata_image_job_failed", "strata_image_request_error",
+  "strata_measurement_error", "strata_model_busy", "strata_move_error", "strata_net_failure", "strata_offline_error",
+  "strata_offline_violation", "strata_preset_error", "strata_profile_error", "strata_queue_cancelled",
+  "strata_queue_wait_expired", "strata_readiness_error", "strata_rejected", "strata_replica_config_error",
+  "strata_responses_error", "strata_server_stopping", "strata_session_refused", "strata_signature_error",
+  "strata_start_failed", "strata_structured_output_error", "strata_template_request_error", "strata_transfer_error",
+  "strata_transport_error", "strata_unavailable", "strata_unreachable", "strata_unsafe_archive", "strata_update_error"]);
 export function normalizeRuntimeEvidence(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const state = item => ["unknown", "observed", "absent", "present", "unavailable"].includes(item) ? item : "unknown";

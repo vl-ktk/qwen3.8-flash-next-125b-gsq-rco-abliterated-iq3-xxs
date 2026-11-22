@@ -270,6 +270,12 @@ test("GPU audit preserves only bounded safe NVIDIA probe categories", () => {
   ]);
   assert.doesNotMatch(JSON.stringify(gpu), /PRIVATE/);
   assert.equal(gpu.cuda_execution, "not_tested");
+  const driverStopped = normalizePcGpuAudit({ display_drivers: [] }, {
+    status: "unavailable", reason: "nvidia_driver_not_loaded", gpus: [],
+    attempts: [{ location: "system32", full_reason: "nvidia_driver_not_loaded", basic_reason: "nvidia_nvml_library_unavailable" }],
+  });
+  assert.equal(driverStopped.nvidia_reason, "nvidia_driver_not_loaded");
+  assert.equal(driverStopped.nvidia_attempts[0].basic_reason, "nvidia_nvml_library_unavailable");
 });
 
 test("slow disk provider never hides verified logical free space; verified NVMe requires separate partition mapping", async () => {
