@@ -1,11 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createAcceptanceController, inspectKtkAcceptanceTask, validateAcceptanceConfirmation, runtimeEvidencePowerShell, normalizeRuntimeEvidence, readOriginalUserRuntimeDiagnostics } from "./local-ai-acceptance-remote.mjs";
+import { createAcceptanceController, inspectKtkAcceptanceTask, validateAcceptanceConfirmation, runtimeEvidencePowerShell, normalizeRuntimeEvidence, readOriginalUserRuntimeDiagnostics, invokeDiagnosticProcess } from "./local-ai-acceptance-remote.mjs";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { createWindowsToolRegistry } from "./windows-tools.mjs";
 
 const id = "a".repeat(32), attempt = "b".repeat(32);
@@ -177,9 +175,9 @@ test("native PowerShell reads only fixed bounded log signatures and state-file m
     await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.json"), "SECRET_STATE_MUST_NOT_BE_READ_OR_RETURNED");
     await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.host.log"), "PRIVATE_API_KEY_DO_NOT_EXPOSE\nModuleNotFoundError: No module named 'strata_control.runtime'\n");
     await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.server.log"), "PRIVATE_PROMPT_DO_NOT_EXPOSE\nDLL load failed (0xC0000135)\nTraceback (most recent call last):\nTypeError: PRIVATE_EXCEPTION_TEXT\n");
-    const script = runtimeEvidencePowerShell + "\nRead-KTKRuntimeEvidence '" + dir.replaceAll("'", "''") + "' | ConvertTo-Json -Depth 5 -Compress";
+    const script = runtimeEvidencePowerShell + "\n\nRead-KTKRuntimeEvidence '" + dir.replaceAll("'", "''") + "' | ConvertTo-Json -Depth 5 -Compress";
     const ps = path.win32.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-    const result = await promisify(execFile)(ps, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true });
+    const result = await invokeDiagnosticProcess(ps, ["-NoProfile", "-NonInteractive", "-Command", "-"], { input: script + "\n\n", windowsHide: true, timeout: 10000, maxBuffer: 8192 });
     const raw = JSON.parse(result.stdout.trim());
     assert.equal(raw.state, "observed");assert.equal(raw.state_record, "present", "state credentials must never be parsed");
     assert.ok(raw.findings.includes("strata_module_missing"));
@@ -195,43 +193,58 @@ test("native PowerShell reads only fixed bounded log signatures and state-file m
     // CPython stderr on Windows writes CRLF even though the same source
     // writes LF on Linux. The last exception must survive both encodings.
     await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.server.log"), "Traceback (most recent call last):\r\n  File \"C:\\Users\\PRIVATE_OWNER\\terminal\\serve\\server.py\", line 123, in main\r\nRuntimeError: PRIVATE_CRLF_MESSAGE\r\n");
-    const windowsLines = JSON.parse((await promisify(execFile)(ps, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true })).stdout.trim());
+    const windowsLines = JSON.parse((await invokeDiagnosticProcess(ps, ["-NoProfile", "-NonInteractive", "-Command", "-"], { input: script + "\n\n", windowsHide: true, timeout: 10000, maxBuffer: 8192 })).stdout.trim());
     assert.equal(windowsLines.server_python_exception, "runtime_error");
     assert.equal(windowsLines.server_python_frame, "strata_server");
     assert.equal(windowsLines.server_python_line, 123);
     assert.doesNotMatch(JSON.stringify(windowsLines), /PRIVATE_|RuntimeError/);
-    assert.ok(Buffer.from(script, "utf16le").toString("base64").length < 31000, "encoded Windows command must fit CreateProcess limits");
 
     await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.server.log"), "PRIVATE_SERVER_SECRET\nTraceback (most recent call last):\nTypeError: OLDER_ERROR\nDuring handling of the above exception, another exception occurred:\nTraceback (most recent call last):\n  File \"PRIVATE_USER_PATH\", line 1\nsubprocess.CalledProcessError: PRIVATE_COMMAND\n");
-    const chained = JSON.parse((await promisify(execFile)(ps, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true })).stdout.trim());
+    const chained = JSON.parse((await invokeDiagnosticProcess(ps, ["-NoProfile", "-NonInteractive", "-Command", "-"], { input: script + "\n\n", windowsHide: true, timeout: 10000, maxBuffer: 8192 })).stdout.trim());
     assert.equal(chained.server_python_exception, "called_process_error");
     assert.ok(!JSON.stringify(chained).includes("PRIVATE_") && !JSON.stringify(chained).includes("OLDER_ERROR"));
 
     await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.server.log"), "Traceback (most recent call last):\nPrivateVendorError: PRIVATE_EXPLANATION\n");
-    const unknown = JSON.parse((await promisify(execFile)(ps, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true })).stdout.trim());
+    const unknown = JSON.parse((await invokeDiagnosticProcess(ps, ["-NoProfile", "-NonInteractive", "-Command", "-"], { input: script + "\n\n", windowsHide: true, timeout: 10000, maxBuffer: 8192 })).stdout.trim());
     assert.equal(unknown.server_python_exception, "unclassified");
     assert.ok(!JSON.stringify(unknown).includes("PrivateVendorError") && !JSON.stringify(unknown).includes("PRIVATE_EXPLANATION"));
 
     await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.server.log"), "Traceback (most recent call last):\nAssertionError\n");
-    const noMessage = JSON.parse((await promisify(execFile)(ps, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true })).stdout.trim());
+    const noMessage = JSON.parse((await invokeDiagnosticProcess(ps, ["-NoProfile", "-NonInteractive", "-Command", "-"], { input: script + "\n\n", windowsHide: true, timeout: 10000, maxBuffer: 8192 })).stdout.trim());
     assert.equal(noMessage.server_python_exception, "assertion_error");
 
     await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.server.log"), "Traceback (most recent call last):\n  File \"PRIVATE_USER_PATH\", line 1\nstrata_control.runtime.EngineStarting: PRIVATE_ENGINE_MESSAGE\n");
-    const strata = JSON.parse((await promisify(execFile)(ps, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true })).stdout.trim());
+    const strata = JSON.parse((await invokeDiagnosticProcess(ps, ["-NoProfile", "-NonInteractive", "-Command", "-"], { input: script + "\n\n", windowsHide: true, timeout: 10000, maxBuffer: 8192 })).stdout.trim());
     assert.equal(strata.server_python_exception, "strata_engine_starting");
     assert.doesNotMatch(JSON.stringify(strata), /PRIVATE_|EngineStarting/);
 
+    for (const token of ['0xC0000142', '-1073741502', '3221225794', '1']) {
+      await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.server.log"), 'Traceback (most recent call last):\r\n  File "C:\\Users\\PRIVATE_OWNER\\serve\\server.py", line 924\r\nserve.server_parts.engines.EngineDied: PRIVATE_MESSAGE\r\nthe engine process ended: exit code ' + token + ': PRIVATE_DETAIL\r\n');
+      const rawExit = JSON.parse((await invokeDiagnosticProcess(ps, ["-NoProfile", "-NonInteractive", "-Command", "-"], { input: script + "\n\n", windowsHide: true, timeout: 10000, maxBuffer: 8192 })).stdout.trim());
+      assert.equal(rawExit.server_python_exception, "engine_died");
+      assert.equal(rawExit.server_engine_exit_code, token === '1' ? 1 : 0xc0000142);
+      assert.equal(rawExit.server_python_frame, "strata_server");
+      assert.doesNotMatch(JSON.stringify(rawExit), /PRIVATE_|EngineDied/);
+    }
+
     await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.server.log"), "Exception Group Traceback (most recent call last):\n  | Traceback (most recent call last):\n  | ProfileError: PRIVATE_PROFILE_MESSAGE\n");
-    const grouped = JSON.parse((await promisify(execFile)(ps, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true })).stdout.trim());
+    const grouped = JSON.parse((await invokeDiagnosticProcess(ps, ["-NoProfile", "-NonInteractive", "-Command", "-"], { input: script + "\n\n", windowsHide: true, timeout: 10000, maxBuffer: 8192 })).stdout.trim());
     assert.equal(grouped.server_python_exception, "strata_profile_error");
     assert.doesNotMatch(JSON.stringify(grouped), /PRIVATE_|ProfileError/);
 
     await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.server.log"), "Traceback (most recent call last):\nTypeError: OLDER_MESSAGE\nPrivateVendorError: PRIVATE_LATEST_MESSAGE\n");
-    const chainedUnknown = JSON.parse((await promisify(execFile)(ps, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true })).stdout.trim());
+    const chainedUnknown = JSON.parse((await invokeDiagnosticProcess(ps, ["-NoProfile", "-NonInteractive", "-Command", "-"], { input: script + "\n\n", windowsHide: true, timeout: 10000, maxBuffer: 8192 })).stdout.trim());
     assert.equal(chainedUnknown.server_python_exception, "unclassified");
     assert.doesNotMatch(JSON.stringify(chainedUnknown), /PRIVATE_|OLDER_MESSAGE/);
   } finally {
     assert.ok(path.resolve(dir).startsWith(path.resolve(tmpdir()) + path.sep) && /^ktk-runtime-evidence-/.test(path.basename(dir)));
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("diagnostic stdin is bounded and preserves process exit evidence", async () => {
+  await assert.rejects(invokeDiagnosticProcess(process.execPath, [], { input: "x".repeat(131073) }), /diagnostic_input_invalid/);
+  await assert.rejects(invokeDiagnosticProcess(process.execPath, ["-e", "process.stdin.resume();process.stdin.on('end',()=>{process.stderr.write('fixture');process.exitCode=7})"],
+    { input: "fixed", timeout: 5000, maxBuffer: 100 }), error => error.code === 7 && error.stderr === "fixture");
+  for (const code of [-1, 4294967296, "private"]) assert.equal(normalizeRuntimeEvidence({ server_engine_exit_code: code }).server_engine_exit_code, null);
 });

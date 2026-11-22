@@ -1,11 +1,24 @@
 import { randomBytes } from "node:crypto";
 import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { lstat, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { inspectKtkUserTask } from "./local-ai-remote.mjs";
 
-const invoke = promisify(execFile);
+// Pipe the fixed diagnostic script over stdin instead of expanding UTF-16
+// into a Windows command line. Preserve bounded execFile error evidence.
+export function invokeDiagnosticProcess(exe, args, { input, ...options } = {}) {
+  if (input !== undefined && (typeof input !== "string" || Buffer.byteLength(input) > 131072))
+    return Promise.reject(new Error("diagnostic_input_invalid"));
+  return new Promise((resolve, reject) => {
+    const child = execFile(exe, args, options, (error, stdout, stderr) => {
+      if (error) reject(Object.assign(error, { stdout, stderr }));
+      else resolve({ stdout, stderr });
+    });
+    child.stdin.on("error", () => {}); // execFile callback handles failed children.
+    child.stdin.end(input ?? "");
+  });
+}
+const invoke = invokeDiagnosticProcess;
 const fail = code => { throw Object.assign(new Error(code), { code }); };
 const ID = /^[a-f0-9]{32}$/;
 
@@ -14,7 +27,7 @@ const ID = /^[a-f0-9]{32}$/;
 export const runtimeEvidencePowerShell = String.raw`
 function Read-KTKRuntimeEvidence([string]$LocalRoot) {
   $out=@{state='unknown';state_record='unknown';host_log='unknown';host_log_bytes=$null;host_log_at=$null;host_python_exception='unknown';server_log='unknown';server_log_bytes=$null;server_log_at=$null;server_python_exception='unknown';findings=@();port_listening=$null;failure_stage=$null;failure_code=$null}
-  foreach($kind in @('host','server')){$out[$kind+'_python_frame']='unknown';$out[$kind+'_python_line']=$null}
+  foreach($kind in @('host','server')){$out[$kind+'_python_frame']='unknown';$out[$kind+'_python_line']=$null;$out[$kind+'_engine_exit_code']=$null}
   $evidenceStage='directories'
   try {
     $base=Join-Path $LocalRoot 'Strata';$dir=Join-Path $base 'runtime'
@@ -106,11 +119,14 @@ function Read-KTKRuntimeEvidence([string]$LocalRoot) {
         access_denied='PermissionError|Access is denied|WinError 5[^0-9]'
         windows_dll_missing='0xC0000135|3221225781|-1073741515|WinError 126[^0-9]|DLL load failed'
         windows_dll_entry_missing='0xC0000139|3221225785|-1073741511'
+        windows_dll_initialization_failed='0xC0000142|3221225794|-1073741502'
         windows_bad_image='0xC000007B|3221225595|-1073741701'
         windows_access_violation='0xC0000005|3221225477|-1073741819'
         cpu_instruction_unsupported='0xC000001D|3221225501|-1073741795|Illegal instruction'
         cuda_out_of_memory='CUDA_ERROR_OUT_OF_MEMORY|cudaErrorMemoryAllocation|out of memory'
         cuda_driver_incompatible='CUDA driver version is insufficient|unsupported display driver|cudaErrorInsufficientDriver'
+        windows_commit_limit='Windows could promise only [0-9.]+ GiB more memory'
+        draft_head_does_not_fit='the draft head does not fit'
         port_in_use='address already in use|port .* (?:in use|busy)'
         cli_arguments_rejected='unrecognized arguments|the following arguments are required'
         parent_exit_cleanup='is gone: stopping the server and leaving'
@@ -129,7 +145,14 @@ function Read-KTKRuntimeEvidence([string]$LocalRoot) {
         foreach($frame in $frames){foreach($entry in $frameNames.GetEnumerator()){
           if([regex]::IsMatch($frame.Groups[1].Value,$entry.Key,[Text.RegularExpressions.RegexOptions]::IgnoreCase,[TimeSpan]::FromMilliseconds(100))){$out[$kind+'_python_frame']=$entry.Value;$out[$kind+'_python_line']=[int]$frame.Groups[2].Value;break}
         }}
-        $exceptionLines=[regex]::Matches($last,'(?m)^[ \t|]*(?:[A-Za-z_][A-Za-z_0-9]*[.]){0,2}([A-Za-z_][A-Za-z_0-9]*)[ \t]*(?::[^\r\n]*|)$',[Text.RegularExpressions.RegexOptions]::None,[TimeSpan]::FromMilliseconds(100))
+        $exits=[regex]::Matches($last,'(?m)^[ \t]*the engine process ended: exit code (0x[0-9A-Fa-f]{8}|-?[0-9]{1,10})\b',[Text.RegularExpressions.RegexOptions]::None,[TimeSpan]::FromMilliseconds(100))
+        if($exits.Count -gt 0){
+          $token=$exits[$exits.Count-1].Groups[1].Value
+          $code=$(if($token.StartsWith('0x')){[Convert]::ToInt64($token.Substring(2),16)}else{[long]$token})
+          if($code -ge -2147483648 -and $code -lt 0){$code+=4294967296}
+          if($code -ge 0 -and $code -le 4294967295){$out[$kind+'_engine_exit_code']=$code}
+        }
+        $exceptionLines=[regex]::Matches($last,'(?m)^[ \t|]*(?:[A-Za-z_][A-Za-z_0-9]*[.]){0,8}([A-Za-z_][A-Za-z_0-9]*)[ \t]*(?::[^\r\n]*|)$',[Text.RegularExpressions.RegexOptions]::None,[TimeSpan]::FromMilliseconds(100))
         foreach($line in $exceptionLines){
           $candidate=$line.Groups[1].Value
           if($pythonClasses.ContainsKey($candidate)){$out[$kind+'_python_exception']=$pythonClasses[$candidate]}
@@ -156,7 +179,7 @@ function Read-KTKRuntimeEvidence([string]$LocalRoot) {
 const EVIDENCE_FINDINGS = new Set(["strata_module_missing", "python_dependency_missing", "python_import_failed", "python_traceback",
   "python_attribute_error", "python_type_error", "python_value_error", "python_runtime_error", "python_os_error", "python_key_error", "python_assertion_error",
   "required_file_missing", "access_denied", "windows_dll_missing", "windows_dll_entry_missing", "windows_bad_image", "windows_access_violation", "cpu_instruction_unsupported", "cuda_out_of_memory", "cuda_driver_incompatible", "port_in_use",
-  "cli_arguments_rejected", "parent_exit_cleanup"]);
+  "windows_dll_initialization_failed", "windows_commit_limit", "draft_head_does_not_fit", "cli_arguments_rejected", "parent_exit_cleanup"]);
 const PYTHON_EXCEPTION_CLASSES = new Set(["none", "unknown", "unclassified", "assertion_error", "attribute_error", "called_process_error",
   "connection_error", "engine_died", "exception", "exception_group", "file_not_found_error", "http_exception", "import_error",
   "indentation_error", "index_error", "key_error", "lookup_error", "memory_error", "module_not_found_error", "name_error",
@@ -180,13 +203,16 @@ export function normalizeRuntimeEvidence(value) {
   const pythonException = value => PYTHON_EXCEPTION_CLASSES.has(value) ? value : "unknown";
   const frame = item => ["strata_server", "strata_server_base", "strata_runtime", "strata_cli", "python_subprocess", "python_ctypes"].includes(item) ? item : "unknown";
   const line = item => Number.isInteger(item) && item > 0 && item <= 99999 ? item : null;
+  const exitCode = item => Number.isInteger(item) && item >= 0 && item <= 0xffffffff ? item : null;
   return { state: state(value.state), state_record: state(value.state_record), host_log: state(value.host_log),
     host_python_exception: pythonException(value.host_python_exception),
     host_python_frame: frame(value.host_python_frame), host_python_line: line(value.host_python_line),
+    host_engine_exit_code: exitCode(value.host_engine_exit_code),
     host_log_bytes: Number.isSafeInteger(value.host_log_bytes) && value.host_log_bytes >= 0 ? value.host_log_bytes : null,
     host_log_at: typeof value.host_log_at === "string" && /^\d{4}-\d{2}-\d{2}T[0-9:.]+Z$/.test(value.host_log_at) && Number.isFinite(Date.parse(value.host_log_at)) ? value.host_log_at : null,
     server_log: state(value.server_log), server_python_exception: pythonException(value.server_python_exception),
     server_python_frame: frame(value.server_python_frame), server_python_line: line(value.server_python_line),
+    server_engine_exit_code: exitCode(value.server_engine_exit_code),
     server_log_bytes: Number.isSafeInteger(value.server_log_bytes) && value.server_log_bytes >= 0 ? value.server_log_bytes : null,
     server_log_at: typeof value.server_log_at === "string" && /^\d{4}-\d{2}-\d{2}T[0-9:.]+Z$/.test(value.server_log_at) && Number.isFinite(Date.parse(value.server_log_at)) ? value.server_log_at : null,
     failure_stage: ["directories", "state_metadata", "host_metadata", "host_read", "host_patterns", "server_metadata", "server_read", "server_patterns"].includes(value.failure_stage) ? value.failure_stage : null,
@@ -253,10 +279,10 @@ export async function readOriginalUserRuntimeDiagnostics({ localAppData = proces
   }
   let evidence = null;
   try {
-    const script = runtimeEvidencePowerShell + "\nRead-KTKRuntimeEvidence '" + localAppData.replaceAll("'", "''") + "' | ConvertTo-Json -Depth 5 -Compress";
+    const script = runtimeEvidencePowerShell + "\n\nRead-KTKRuntimeEvidence '" + localAppData.replaceAll("'", "''") + "' | ConvertTo-Json -Depth 5 -Compress\n\n";
     const ps = path.win32.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-    const result = await invokeCommand(ps, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
-      { shell: false, windowsHide: true, timeout: 10000, maxBuffer: 8192, encoding: "utf8" });
+    const result = await invokeCommand(ps, ["-NoProfile", "-NonInteractive", "-Command", "-"],
+      { input: script, shell: false, windowsHide: true, timeout: 10000, maxBuffer: 8192, encoding: "utf8" });
     evidence = JSON.parse(result.stdout);
   } catch { /* Commands still provide bounded diagnostic evidence. */ }
   return normalizeUserRuntimeDiagnostics({ diagnostics_only: true, model_started: false, inference_tested: false,
