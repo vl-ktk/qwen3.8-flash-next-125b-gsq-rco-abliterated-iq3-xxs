@@ -192,6 +192,16 @@ test("native PowerShell reads only fixed bounded log signatures and state-file m
     const safe = normalizeRuntimeEvidence(raw);assert.equal(safe.runtime_stopped_verified, false);
     assert.equal(safe.server_python_exception, "type_error");
 
+    // CPython stderr on Windows writes CRLF even though the same source
+    // writes LF on Linux. The last exception must survive both encodings.
+    await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.server.log"), "Traceback (most recent call last):\r\n  File \"C:\\Users\\PRIVATE_OWNER\\terminal\\serve\\server.py\", line 123, in main\r\nRuntimeError: PRIVATE_CRLF_MESSAGE\r\n");
+    const windowsLines = JSON.parse((await promisify(execFile)(ps, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true })).stdout.trim());
+    assert.equal(windowsLines.server_python_exception, "runtime_error");
+    assert.equal(windowsLines.server_python_frame, "strata_server");
+    assert.equal(windowsLines.server_python_line, 123);
+    assert.doesNotMatch(JSON.stringify(windowsLines), /PRIVATE_|RuntimeError/);
+    assert.ok(Buffer.from(script, "utf16le").toString("base64").length < 31000, "encoded Windows command must fit CreateProcess limits");
+
     await writeFile(path.join(runtime, "ktk-sc117-iq3xxs.server.log"), "PRIVATE_SERVER_SECRET\nTraceback (most recent call last):\nTypeError: OLDER_ERROR\nDuring handling of the above exception, another exception occurred:\nTraceback (most recent call last):\n  File \"PRIVATE_USER_PATH\", line 1\nsubprocess.CalledProcessError: PRIVATE_COMMAND\n");
     const chained = JSON.parse((await promisify(execFile)(ps, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true })).stdout.trim());
     assert.equal(chained.server_python_exception, "called_process_error");
