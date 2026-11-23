@@ -5,7 +5,7 @@ import { chatScript } from "./local-chat-ui.mjs";
 
 // Exercise the shipped browser script, not a duplicate state implementation.
 // No network, filesystem writes, real model, GPU or Windows services.
-function boot(storage = new Map(), replyText = "<script>alert(1)</script>") {
+function boot(storage = new Map(), replyText = "<script>alert(1)</script>", remote = false) {
   class Element {
     constructor(name = "") {
       this.name = name;
@@ -32,11 +32,12 @@ function boot(storage = new Map(), replyText = "<script>alert(1)</script>") {
   const ids = ["status", "status-dot", "error", "chat", "composer", "message",
     "send", "load", "unload", "settings", "drawer", "scrim", "conversations",
     "active-title", "model-state", "open-drawer", "close-drawer",
-    "new-chat", "settings-button", "close-settings"];
+    "new-chat", "settings-button", "close-settings", "search", "stop", "parameters", "metrics"];
   const elements = Object.fromEntries(ids.map(id => [id, new Element(id)]));
   elements.drawer.hidden = true; elements.scrim.hidden = true;
   const sessions = new Map();
   const calls = [];
+  let remoteHistory = { revision: 0, items: [], activeId: "" }, remoteJob = null;
   let count = 0;
   const localStorage = {
     getItem: key => storage.get(key) ?? null,
@@ -48,6 +49,19 @@ function boot(storage = new Map(), replyText = "<script>alert(1)</script>") {
   };
   const fetch = async (url, options = {}) => {
     calls.push({ url, options });
+    if (remote && url === "/api/history") {
+      if (options.method === "POST") remoteHistory = { ...JSON.parse(options.body), revision: remoteHistory.revision + 1 };
+      return { ok: true, json: async () => JSON.parse(JSON.stringify(remoteHistory)) };
+    }
+    if (remote && url === "/api/generation") {
+      if (options.method === "POST") {
+        const value = JSON.parse(options.body);
+        remoteJob = { id: "job-1", conversationId: value.conversationId, state: "completed", text: replyText };
+        remoteHistory.items.find(x => x.id === value.conversationId).messages.push({ role: "assistant", content: replyText });
+        remoteHistory.revision++;
+      }
+      return { ok: true, json: async () => ({ generation: remoteJob }) };
+    }
     return {
       ok: true, status: 200,
       json: async () => url === "/api/status" ? { state: "loaded", can_unload: true }
@@ -58,6 +72,7 @@ function boot(storage = new Map(), replyText = "<script>alert(1)</script>") {
   runInNewContext(chatScript, {
     document: {
       getElementById: id => elements[id],
+      querySelector: selector => remote && selector === "meta[name=qwen-remote-mode]" ? { content: "access" } : null,
       createElement: tag => new Element(tag)
     },
     location: { hash: "#" + "a".repeat(43), pathname: "/" },
@@ -120,4 +135,48 @@ test("phone panel exposes model controls only on explicit action and never autol
   assert.equal(calls.filter(x => x.url === "/api/load").length, 1);
   elements["close-settings"].events.click();
   assert.equal(elements.settings.open, false);
+});
+
+test("remote Access client uses same-origin API without a local bearer token", async () => {
+  const { elements, calls, sessions } = boot(new Map(), "Qwen", true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(elements.message.disabled, false);
+  assert.equal(sessions.size, 0, "Access mode must not persist URL fragment bearer");
+  elements.message.value = "Привет";
+  await elements.composer.events.submit({ preventDefault() {} });
+  const generate = calls.find(call => call.url === "/api/generation" && call.options.method === "POST");
+  assert.ok(generate);
+  assert.equal(generate.options.headers.Authorization, undefined);
+  const saved = calls.filter(call => call.url === "/api/history" && call.options.method === "POST").at(-1);
+  assert.equal(JSON.parse(saved.options.body).items[0].messages[0].content, "Привет");
+});
+
+test("complete history survives restore, new chats and long answers without shell quotas", async () => {
+  const items = Array.from({ length: 101 }, (_, i) => ({
+    id: "12345678-1234-1234-1234-" + String(i + 100).padStart(12, "0"),
+    title: "chat " + i, updatedAt: i,
+    messages: i ? [] : Array.from({ length: 2000 }, (_, j) => ({
+      role: j % 2 ? "assistant" : "user", content: "original " + j
+    }))
+  }));
+  const storage = new Map([["ktk-qwen-mobile-conversations-v1", JSON.stringify({ items, activeId: items[0].id })]]);
+  const longReply = "<script>inert</script>\n" + "unchanged ".repeat(110000);
+  const { elements, calls } = boot(storage, longReply);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(elements.conversations.children.length, 101);
+  assert.equal(elements.chat.children.length, 2000);
+  const input = "  original\n" + "long ".repeat(40000) + "  ";
+  elements.message.value = input;
+  await elements.composer.events.submit({ preventDefault() {} });
+  const sent = JSON.parse(calls.find(x => x.url === "/api/generate").options.body);
+  assert.equal(sent.messages.length, 2001);
+  assert.equal(sent.messages[0].content, "original 0");
+  assert.equal(sent.messages.at(-1).content, input);
+  assert.equal(elements.chat.children.at(-1).children.at(-1).textContent, longReply);
+  const restored = boot(storage);
+  assert.equal(restored.elements.chat.children.length, 2002);
+  assert.equal(restored.elements.chat.children.at(-1).children.at(-1).textContent, longReply);
+  restored.elements["new-chat"].events.click();
+  assert.equal(restored.elements.conversations.children.length, 102);
+  assert.equal(JSON.parse(storage.get("ktk-qwen-mobile-conversations-v1")).items.find(x => x.id === items[0].id).messages.length, 2002);
 });

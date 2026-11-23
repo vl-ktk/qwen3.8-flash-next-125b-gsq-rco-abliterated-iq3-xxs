@@ -65,6 +65,36 @@ export function sc117ServeConfig(root, memoryBytes, expertProfile) {
   };
 }
 
+// Dedicated mobile profile. Limits here describe the pinned engine/model or
+// actual installed resources; no character, message or answer quota is added.
+// 262144 is the trained window documented by Strata v0.2.17. Hardware stability
+// at that window still requires owner-approved acceptance on the target PC.
+export function sc117MobileServeConfig(root, memoryBytes, expertProfile, options = {}) {
+  const defaults = { context_tokens: 262144, kv: "int8", kv_streaming: "on",
+    resident_gib: sc117ResourceBudget(memoryBytes).resident_gib, vram_reserve_mib: 2048,
+    cpu_workers: 0, prefill: 256, spec: 2 };
+  if (!options || typeof options !== "object" || Array.isArray(options) ||
+      Object.keys(options).some(key => !Object.hasOwn(defaults, key))) fail("sc117_runtime_options_invalid");
+  const value = { ...defaults, ...options };
+  const integer = (key, min, max) => Number.isSafeInteger(value[key]) && value[key] >= min && value[key] <= max;
+  if (!integer("context_tokens", 1, 262144) || !["int8", "k8v4", "q4_0"].includes(value.kv) ||
+      !["on", "off", "auto"].includes(value.kv_streaming) ||
+      !integer("resident_gib", 1, Math.floor(memoryBytes / 2 ** 30)) ||
+      !integer("vram_reserve_mib", 0, Number.MAX_SAFE_INTEGER) ||
+      !integer("cpu_workers", 0, os.availableParallelism()) ||
+      !integer("prefill", 1, 262144) || !integer("spec", 2, Number.MAX_SAFE_INTEGER)) fail("sc117_runtime_options_invalid");
+  const config = sc117ServeConfig(root, memoryBytes, expertProfile);
+  const replacements = { "--max-context": value.context_tokens, "--resident-budget-gib": value.resident_gib,
+    "--vram-reserve-mib": value.vram_reserve_mib, "--prefill": value.prefill, "--spec": value.spec };
+  config.args = config.args.map((item, i, args) => Object.hasOwn(replacements, args[i - 1]) ? String(replacements[args[i - 1]]) : item);
+  config.args.push("--kv", value.kv, "--kv-streaming", value.kv_streaming);
+  if (value.cpu_workers) config.args.push("--pool-workers", String(value.cpu_workers));
+  // Disable content-rewriting/reply-shortening heuristics in the pinned server.
+  return { ...config, answer_room: false, repeat_stop_tokens: 0,
+    reasoning_budget_tokens: 0, reasoning_close_retry: false, reasoning_loop_recovery: false,
+    tool_call_recovery: false, fit_max_tokens: false };
+}
+
 async function requiredFile(file) {
   const info = await lstat(file).catch(() => null);
   if (!info || !info.isFile() || info.isSymbolicLink() || info.size === 0) fail("sc117_inference_file_missing_or_untrusted");
@@ -138,7 +168,7 @@ export async function strataCommand({ python, entry, cwd, env, args, invoke = ex
   return data;
 }
 
-async function saveOwnedConfig(dir, config, { migrateLegacy = false } = {}) {
+async function saveOwnedConfig(dir, config, { migrateLegacy = false, recognizedPrevious = null } = {}) {
   const parent = path.dirname(dir);
   await requiredDir(parent);
   const current = await lstat(dir).catch(error => error?.code === "ENOENT" ? null : fail("sc117_runtime_dir_unavailable"));
@@ -166,8 +196,9 @@ async function saveOwnedConfig(dir, config, { migrateLegacy = false } = {}) {
       delete legacy.drafting;
       const previousMatch = actual === JSON.stringify(previous, null, 2) + "\n";
       const legacyMatch = actual === JSON.stringify(legacy, null, 2) + "\n";
-      if (!migrateLegacy || (!contextMatch && !previousMatch && !legacyMatch)) fail("sc117_runtime_config_modified");
-      const backup = path.join(dir, contextMatch ? "run-config.pre-context-upgrade.json" :
+      const recognizedMatch = recognizedPrevious && actual === JSON.stringify(recognizedPrevious, null, 2) + "\n";
+      if (!migrateLegacy || (!contextMatch && !previousMatch && !legacyMatch && !recognizedMatch)) fail("sc117_runtime_config_modified");
+      const backup = path.join(dir, recognizedMatch ? "run-config.pre-" + createHash("sha256").update(actual).digest("hex") + ".json" : contextMatch ? "run-config.pre-context-upgrade.json" :
         previousMatch ? "run-config.pre-expert-profile.json" : "run-config.pre-native-window.json");
       try { await writeFile(backup, actual, { flag: "wx", mode: 0o600 }); }
       catch (error) {

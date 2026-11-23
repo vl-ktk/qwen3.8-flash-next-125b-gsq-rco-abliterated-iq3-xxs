@@ -1,19 +1,64 @@
-# HANDOFF — мобильная панель Qwen 125B
+# HANDOFF — Qwen 125B, мобильная панель iPhone
+Дата: 23.11.2026, Europe/Kyiv.
 
-**Задача:** отдельная панель в браузере iPhone для обычной переписки с Qwen на ALEX, с чатами, историей и кнопками загрузки/выгрузки. На ПК нужен лишь вычислительный процесс, **не отдельный чат**.
+## Где исходник и как продолжать
+- Канонический исходник: GitHub `vl-ktk/qwen3.8-flash-next-125b-gsq-rco-abliterated-iq3-xxs`.
+- Рабочая ветка: `gpt/qwen-mobile-secure-transport`, **draft PR #145**, без слияния в `main`.
+- Рабочая основа `main`: `eecef8f2c1c4f47db359acde4afbcd71ad3cf1e1` (PR #144).
+- Перед любой правкой читай актуальные HEAD + этот HANDOFF. При изменении ветки не затирай чужие коммиты.
+- Архитектура/разрешения: `docs/MOBILE_ACCESS_INTEGRATION.md`.
 
-**Источник:** GitHub `vl-ktk/qwen3.8-flash-next-125b-gsq-rco-abliterated-iq3-xxs`, ветка `gpt/qwen-mobile-first-panel`, PR **#144**, исходная версия `main=347d58845c431272f85968116fcc01fadd11497c`. Не брать неизвестные локальные копии за источник.
+## Реализовано, исключительно source-only
+- iPhone PWA: чаты, localStorage-история, длинные ответы, явные Load/Unload.
+- `src/cloudflare/mobile-chat-worker.mjs`: deny-by-default Access JWT+JWKS, привязка email/AUD/issuer, фиксированные маршруты, подпись HMAC для VPC origin. **Не развернут**.
+- `src/windows/mobile-chat-origin.mjs`: отдельный защищённый сервер `127.0.0.1:18767`, HMAC+anti-replay, без автоматической загрузки модели.
+- `src/windows/mobile-panel/launcher.mjs`: оригинальный интерактивный Windows medium-integrity user, проверка DACL, строгий путь ключа. `scripts/Provision-KTKMobileKey.ps1`: read-only по умолчанию; `-Create` только вручную, ACL до записи, без вывода секрета.
+- Мобильные исходники включены в отдельный **тестовый кандидат KTK `0.18.65`**: `runtime/mobile-chat-origin.mjs`, `runtime/mobile-panel/launcher.mjs`, `Provision-KTKMobileKey.ps1`, `Start-KTKMobileChat.cmd` (исключительно ручной запуск). Тесты ожидают 78 файлов ZIP / 76 записей MANIFEST и SHA-256 каждого файла. Не содержит секретов, не создаёт службу, не запускает GPU.
+- `config/wrangler-mobile.example.json` закрыт по умолчанию: `workers_dev:false`, `preview_urls:false`, без VPC и секретов. **Не развернут**.
 
-**Реализовано в коде:** `src/windows/local-chat-ui.mjs` — мобильная адаптивная оболочка, несколько чатов, новый/переименовать/удалить, история в localStorage данного устройства (без синхронизации), хранение Bearer только в sessionStorage, полный ответ модели без DOM/HTML-вставок и UI-обрезки, сохранённые явные Load/Unload. `src/windows/local-chat.mjs` — только статические PWA manifest+SVG и CSP manifest/img self. `src/windows/local-chat-mobile.test.mjs` — выполнение реального браузерного скрипта в замкнутом mock DOM; Windows workflow запускает тест. Без сторонних фронтенд-зависимостей.
+## Проверено
+- `0.18.65` и обновлённые строгие gate-списки для updater/recovery/installer зарегистрированы только в GitHub PR #145. Отдельный тест `src/packaging/mobile-candidate-version.test.mjs` проверяет номер и изоляцию запуска.
+- Ранее Edge CI для исполняемого HEAD `cec1a5b90f2273873cb0028d4ff0ebbe30663a26`: **SUCCESS** (run `45257688017`); Windows run `45257687750` при записи документа ещё не был подтверждён. Обязательно проверить оба CI на фактическом последнем HEAD PR перед любым следующим этапом. Следующие документационные коммиты не равны новой прошедшей проверке.
+- Read-only ALEX MCP 23.11.2026 20:02 UTC: KTK `0.18.64`, служба running, MCP ready. Состояние загрузки GPU не подтверждено.
+- Cloudflare до работ: старый MCP Worker v63, Qwen Tunnel healthy; отдельные Qwen mobile Worker и Access app не создавались.
 
-**Проверено на исходной ветке (не на ALEX/iPhone):** Windows CI run `45245749539` **6/6 SUCCESS**, Edge CI `45245749494` SUCCESS; в том числе поведенческий тест истории, генерации, XSS-safe отображения и явного запуска модели. Перед слиянием повторно сверить PR head и `main`. Указанные CI относятся к последнему коду до данного документа; создание этой записки не меняет исполняемый код.
+## Что осталось
+1. Новый **неустановленный** тестовый кандидат `0.18.65` уже сформирован из исходника. Осталось оформить безопасный способ размещения этого кода под original-user на ALEX, отдельную проверку ключа и предоставления полномочий только после конкретного разрешения. `0.18.65` **не** установлен, сервер iPhone не запущен.
+2. Проверить создание и права ключа на настоящем ALEX; обеспечить секретный канал установки того же ключа в **отдельный** Cloudflare Worker с ротацией и отзывом. Не писать секреты в Git, CI, чат или логи.
+3. Создать только после отдельного согласия владельца Access owner-only + новый VPC Service для порта `18767` + отдельный Worker, не меняя MCP `8765`.
+4. Реальный Safari iPhone end-to-end: авторизация, создание чата, явные load/generate/unload, история, длинный ответ, отказ без Access. GPU-приёмка отдельно согласуется.
 
-**Текущая рабочая установка:** ALEX KTK `0.18.64`, MCP ready; Cloudflare Worker v63 `1842f7f0-2d8b-446d-ba65-e59fd4275a06` deployment `9fb95461-f9f5-44b9-a92c-b2a46c291021`, 100%; rollback Worker v62 `441cdf85-9dfa-4778-a7f2-4fa561da507a`, Windows предыдущая `0.18.61` (боевой downgrade не проверялся). Qwen ранее подтвердила 2/2 CUDA-цикла на .59; полная работа нового UI и мобильной сети не подтверждена. **Никакой новый пакет, Cloudflare/Windows release, секреты, права или GPU не менялись.**
+## Версия и откат
+- **Ничего не выкладывали.** Production ALEX остаётся KTK `0.18.64`. Для исходников PR #145 откат = закрыть draft без слияния; рабочий `main` остаётся `eecef8f2...`.
+- Последний записанный Cloudflare MCP Worker v63 `1842f7f0-2d8b-446d-ba65-e59fd4275a06`; предыдущая v62 `441cdf85-9dfa-4778-a7f2-4fa561da507a`. На Cloudflare ничего не выкладывали.
+- Не запускать GPU/службы и не менять live Access, Worker, секреты или Windows без отдельного конкретного разрешения.
 
-**Не завершено (не выдавать за работающую панель на iPhone):**
-1. Создать защищённый HTTPS-маршрут для iPhone. Существующий KTK Cloudflare Worker/Origin обслуживает OAuth MCP на 8765; локальный чат строго `127.0.0.1:18766`, текущий per-run 32-byte bearer и Host/Origin ACL. НЕЛЬЗЯ открывать raw localhost или делать прокси к GPU без Access/owner auth. В текущем Cloudflare account обнаружено одно существующее Access приложение для ATHL и **нет управляемых DNS-зон**; это не готовая конфигурация доступа Qwen.
-2. Разработать доверенный транспорт Worker/Cloudflare Access → original-user non-elevated chat process, с изоляцией сессий и CSRF, без ослабления MCP HMAC/device attestation. Не запускать GPU по факту статуса/логина. Любое изменение прав доступа или политик Cloudflare требует отдельного конкретного согласия владельца.
-3. Предусмотреть запуск только лёгкого backend-процесса в пользовательском сеансе без GUI и без автозагрузки модели, защищённую выдачу/ротацию токена владельцу на телефон, историю между сессиями (если будет нужна) и закрытие доступа.
-4. После отдельной версии, Windows/Edge CI и разрешённой выкладки провести реальный Safari iPhone QA: защищённый вход, создание чата, загрузка, длинный ответ, выгрузка, повторный вход; настоящий GPU тест только после отдельного owner confirmation.
+## Audit checkpoint 2026-11-23 (not deployed)
+- Fresh GitHub main eecef8f2 and PR #145 bbab9bc2 inspected. Fresh ALEX admin_status: installed 0.18.64, service running; historical acceptance reports CUDA engine 0.1.63, RTX 3090 Ti, ~22550 MiB VRAM / 44.8-45 GiB RAM. These are historical values, not a new benchmark.
+- Removed app quotas: 20 chats, 80 stored messages, 40 submitted messages, 16384 input characters, 80000 context characters, 1M restored answer characters, 128 KiB body cap, 900-second generation abort. Complete messages pass unchanged; no hidden system message added.
+- Real shipped browser-script regression exercises 102 chats, 2002 messages, >1M-character output and whitespace-preserving input. Adapter/controller/transport tests pass in isolation. Synthetic tests are NOT live inference evidence.
+- Full local suite attempted: Windows symlink privilege failures (EPERM). Do not claim full suite success until privileged/CI run is checked.
+- Pinned upstream v0.2.17 docs and server.py inspected: omitted/0/-1 output budget means remaining context; answer_room defaults true and repeat_stop_tokens defaults 256. These engine defaults still need explicit freedom-profile configuration and tests. Current 32768 runtime context is NOT established as hardware maximum.
+- Still outstanding: durable server history, recoverable streaming/manual stop, supported parameter UI, effective template/config audit, context tuning, secure key synchronization and production authorization, actual iPhone acceptance. No production/ACL/secret/GPU changes made.
 
-**Ограничения:** не трогать 77 ГБ весов, драйверы, параметры RAM/VRAM безопасности, существующие KTK службы/состояние до авторизованной установки. Публикация этого PR не является развёрнутой мобильной панелью.
+## Durable-generation checkpoint (source-only)
+- Added encrypted AES-256-GCM SQLite history and generation chunks (HKDF purpose-specific key from protected mobile origin key), FULL synchronous WAL, optimistic history revisions, durable idempotent generation request IDs, manual AbortController stop and partial-output recovery after origin restart. Launcher supplies original-user mobile-history.sqlite. Preserve the original mobile key with backups: rotating it without re-encryption makes the encrypted history unreadable.
+- Strata adapter reads real SSE protocol, preserves Unicode across arbitrary byte splits, passes numeric supported inference parameters unchanged, preserves reasoning separately and has no application generation timer.
+- Access-mode UI now loads/saves server history, polls recoverable job output, offers stop, search, copy and safe basic Markdown/code display, and exposes supported per-request parameters as JSON. This is incremental polling over short HTTP requests, not yet browser SSE. It does not depend on a single long-lived browser connection. Local bearer-mode history remains browser-local.
+- Source tests pass for encrypted SQLite reopen/rollback, 1001 chats/2002 messages, exact split-Unicode SSE, actual loopback HTTP job recovery/manual stop/retry and unchanged text. They use synthetic engine responses and do not prove GPU/iPhone operation.
+- Packaging now includes mobile-chat-store.mjs (79 ZIP files / 77 MANIFEST entries). Native Windows CI includes its tests. Candidate remains unpublished 0.18.65; ALEX remains 0.18.64.
+- Fresh Cloudflare read-only inventory: only qwen125b-mcp exists; no mobile Worker or mobile Access app; only VPC service ktk-qwen125b-mcp-origin port 8765 (01a1f103-bc58-78c2-97ef-91331e10775e). Existing tunnel b49f90d5-3f8a-4aca-aeaf-c44c563b215c is healthy. No infrastructure changes made.
+- Outstanding: freedom-profile engine defaults and context/KV/runtime controls; effective template audit; secure key synchronization; provisioned original-user restart mechanism; real benchmarks and iPhone QA; tested production rollback. No claim of complete installation.
+
+## Freedom / streaming / provisioning checkpoint (2026-11-23)
+- Owner explicitly authorized installation, protected-access configuration and real GPU acceptance in chat: "Продолжай , даю все разрешение". Previous no-deploy notes describe earlier authorization; current production work is authorized within this project.
+- Latest committed base 99169d683cfd348da52fc9ce88049464eccc6a32 passed Windows 45267453578 and Edge 45267453345. This checkpoint contains new executable changes and requires fresh CI before rollout.
+- Mobile profile explicitly requests max_tokens=-1 and disables answer_room, repeat_stop_tokens, reasoning budgets/recovery, tool-call rewriting and fit_max_tokens. Owner can set supported numeric sampling values and runtime context/KV/CPU-expert settings through JSON fields. Default candidate context is trained 262144 with int8 KV streaming; stable maximum on ALEX is NOT yet measured. No alternate model/backend is selected.
+- Effective /props inspection exposes actual chat template, active context, generation defaults and non-path runtime flags, with no API keys/environment. Model reasoning and engine timing/usage are retained separately. UI reports only engine-provided decode speed, not a guessed rate from characters.
+- Browser SSE now supplies incremental deltas plus 15s heartbeat; EventSource reconnect and short-request polling fallback recover durable output. Dropping SSE does not cancel compute. Native loopback HTTP regression verifies this and manual stop/reopen/idempotent retry. Anti-replay state also survives process restart.
+- Added Sync-KTKMobileKey.ps1: read-only by default; explicit Sync accepts a SecureString token and transfers the ACL-verified local key to ONLY qwen125b-mobile in the fixed Qwen account, over Cloudflare HTTPS, without printing headers/body/key. Existing secret is never overwritten. Rotation still needs a separate history re-encryption workflow.
+- Added Configure-KTKMobileStartup.ps1: read-only by default; explicit Register/Start creates an original-user Limited Interactive task, one instance, no execution time limit, restart on failure, no automatic model load. Explicit Remove unregisters only its verified task; it does not stop a running listener. These scripts have NOT run on ALEX yet.
+- Staged ZIP now 81 files / 79 MANIFEST entries. Native PowerShell parsing includes the new scripts. Local targeted tests: 34 passed; full Windows-local suite has environmental symlink/zip/PATH-case and Linux /tmp assumptions, so rely on fresh Ubuntu+native Windows CI rather than claiming local full success.
+- Isolated browser preview uses a synthetic engine at 127.0.0.1:18768 (not a production model). CUA stopped before page inspection because it could not establish Chrome's current URL for its policy. No iPhone or real browser UI acceptance claimed.
+- Fresh ALEX 21:36 UTC: installed 0.18.64, service running, MCP ready. CUDA acceptance prepare returned plan f79451f767ba73ffb627d2ab49fbf664; acceptance_run was denied/unavailable with INVALID_ARGUMENT. Read status before retrying or claiming a GPU test started. Do not bypass the restricted MCP with arbitrary remote commands.
+- Next: commit/push this checkpoint; fresh CI; inspect current PR/main/release state; merge/publish verified 0.18.65 only after success; provision the separate protected mobile infrastructure; use the authenticated updater catalog for ALEX. Existing MCP identity/keys and model weights must be preserved.
