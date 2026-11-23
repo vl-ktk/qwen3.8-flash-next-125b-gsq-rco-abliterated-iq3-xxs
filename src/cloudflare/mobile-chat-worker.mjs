@@ -11,6 +11,24 @@ const API = new Set(["/api/status", "/api/load", "/api/unload", "/api/generate"]
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; manifest-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 const MAX_BODY = 131072;
 const encoder = new TextEncoder();
+const JWKS_CACHE_MS = 300000;
+// Per-isolate short-lived cache avoids fetching Access certs on every 1.4s UI status poll.
+let jwksCache = null;
+async function fetchTrustedKeys(domain, kid, fetchKeys) {
+  const now = Date.now();
+  const old = jwksCache?.domain === domain ? jwksCache : null;
+  if (old && old.expires > now && (old.keys.some(x => x.kid === kid) || now - old.fetched < 10000)) {
+    return old.keys;
+  }
+  const response = await fetchKeys(domain + "/cdn-cgi/access/certs", {
+    redirect: "error", cache: "no-store", signal: AbortSignal.timeout(6000)
+  });
+  if (!response.ok) return null;
+  const keys = (await response.json())?.keys;
+  if (!Array.isArray(keys) || keys.length > 30) return null;
+  jwksCache = { domain, keys, fetched: now, expires: now + JWKS_CACHE_MS };
+  return keys;
+}
 const makeResponse = (status, error) => new Response(JSON.stringify({ error }), {
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store",
     "content-security-policy": CSP, "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" },
@@ -60,11 +78,8 @@ async function verifyAccess(assertion, env, fetchKeys) {
       claims.email.toLowerCase() !== env.QWEN_MOBILE_OWNER_EMAIL.toLowerCase()) return false;
   try {
     // Issuer is fixed by deployment config, never derived from untrusted JWT.
-    const keysResponse = await fetchKeys(env.QWEN_MOBILE_TEAM_DOMAIN + "/cdn-cgi/access/certs",
-      { redirect: "error", cache: "no-store" });
-    if (!keysResponse.ok) return false;
-    const keys = (await keysResponse.json())?.keys;
-    if (!Array.isArray(keys) || keys.length > 30) return false;
+    const keys = await fetchTrustedKeys(env.QWEN_MOBILE_TEAM_DOMAIN, head.kid, fetchKeys);
+    if (!keys) return false;
     const jwk = keys.find(k => k.kid === head.kid && k.kty === "RSA" && k.alg !== "none");
     if (!jwk || typeof jwk.n !== "string" || typeof jwk.e !== "string") return false;
     const key = await crypto.subtle.importKey("jwk", {
