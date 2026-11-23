@@ -16,6 +16,7 @@ const SOURCE_FILES = Object.freeze([
   "src/windows/sc117-model.mjs", "src/windows/sc117-model.lock.json",
   "src/windows/sc117-inference.mjs", "src/windows/sc117-lifecycle.mjs",
   "src/windows/local-chat.mjs", "src/windows/local-chat-ui.mjs",
+  "src/windows/mobile-chat-origin.mjs", "src/windows/mobile-panel/launcher.mjs",
   "src/windows/local-ai-setup.mjs",
   "src/windows/local-ai-remote.mjs",
   "src/windows/local-ai-acceptance-remote.mjs", "src/windows/sc117-acceptance.mjs",
@@ -96,7 +97,11 @@ export async function buildWindowsPackage({ sourceRoot, vendorDir, outFile, sour
     };
     for (const item of packageLock.artifacts) await include(path.join(vendorDir, item.file), item.archive_path, item.sha256);
     for (const item of packageLock.licenses) await include(path.join(vendorDir, item.file), item.archive_path);
-    for (const name of SOURCE_FILES) await include(path.join(sourceRoot, name), `runtime/${path.basename(name)}`);
+    for (const name of SOURCE_FILES) {
+      const packagedPath = name === "src/windows/mobile-panel/launcher.mjs"
+        ? "runtime/mobile-panel/launcher.mjs" : `runtime/${path.basename(name)}`;
+      await include(path.join(sourceRoot, name), packagedPath);
+    }
     await include(path.join(sourceRoot, "config/windows-mcp.defaults.json"), "config/windows-mcp.defaults.json");
     await include(path.join(sourceRoot, "scripts/Verify-KTKPackage.ps1"), "Verify-KTKPackage.ps1");
     await include(path.join(sourceRoot, "scripts/Install-KTKMCP.ps1"), "Install-KTKMCP.ps1");
@@ -129,6 +134,9 @@ export async function buildWindowsPackage({ sourceRoot, vendorDir, outFile, sour
     await include(path.join(sourceRoot, "scripts/Start-KTKMCP.cmd"), "Start-KTKMCP.cmd");
     await include(path.join(sourceRoot, "scripts/Start-KTKLocalChat.cmd"), "Start-KTKLocalChat.cmd");
     await include(path.join(sourceRoot, "scripts/Start-KTKLocalChat.mjs"), "Start-KTKLocalChat.mjs");
+    // Source-only mobile transport: files in staged ZIP, no installer registration,
+    // no key material, no service/task creation or automatic model startup.
+    await include(path.join(sourceRoot, "scripts/Provision-KTKMobileKey.ps1"), "Provision-KTKMobileKey.ps1");
     await include(path.join(sourceRoot, "config/KTKQwenMCP.xml"), "services/KTKQwenMCP.xml");
     await include(path.join(sourceRoot, "config/KTKQwenTunnel.xml"), "services/KTKQwenTunnel.xml");
     await include(path.join(sourceRoot, "config/KTKQwenUpdater.xml"), "services/KTKQwenUpdater.xml");
