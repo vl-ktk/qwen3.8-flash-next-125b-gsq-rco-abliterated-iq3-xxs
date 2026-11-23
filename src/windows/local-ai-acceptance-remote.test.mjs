@@ -81,11 +81,40 @@ test("unknown acceptance status distinguishes fixed inspection stages without le
     assert.ok(!JSON.stringify(status).includes("PRIVATE_PATH"));
   }
   for (const [error, expected] of [[Object.assign(Error("PRIVATE_KEY"), { code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" }), "probe_output_limit"],
-    [Object.assign(Error("PRIVATE_PATH"), { killed: true }), "probe_timeout"], [Error("PRIVATE_SECRET"), "probe_unavailable"]]) {
+    [Object.assign(Error("PRIVATE_PATH"), { killed: true }), "probe_timeout"], [Error("PRIVATE_SECRET"), "probe_execution_failed"]]) {
     const status = await inspectKtkAcceptanceTask({ invokeCommand: async () => { throw error; } });
     assert.equal(status.inspect_failure, expected);
     assert.ok(!JSON.stringify(status).includes("PRIVATE"));
   }
+});
+
+test("PowerShell inspector output parsing is bounded and failure reasons never expose private content", async () => {
+  const result = await inspectKtkAcceptanceTask({ invokeCommand: async () => ({ stdout: "PRIVATE_KEY_NOT_A_JSON" }) });
+  assert.equal(result.inspect_failure, "probe_json_invalid");
+  assert.ok(!JSON.stringify(result).includes("PRIVATE"));
+  const bom = await inspectKtkAcceptanceTask({ invokeCommand: async () => ({ stdout: "\uFEFF" + JSON.stringify(ready) + "\n" }) });
+  assert.equal(bom.task_trusted, true);
+});
+
+test("Windows acceptance inspector PowerShell command syntax and read-only task probe", { skip: process.platform !== "win32" }, async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), "ktk-acceptance-ps-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let script;
+  await inspectKtkAcceptanceTask({ invokeCommand: async (_exe, args) => {
+    script = args.at(-1);
+    return { stdout: JSON.stringify(ready) };
+  } });
+  const file = path.join(dir, "inspect.ps1");
+  await writeFile(file, script, "utf8");
+  const ps = path.win32.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const safe = file.replaceAll("'", "''");
+  const cmd = "$tokens=$null;$errs=$null;[System.Management.Automation.Language.Parser]::ParseFile('" + safe +
+    "',[ref]$tokens,[ref]$errs)|Out-Null;if(@($errs).Count -gt 0){exit 4};'PARSE_OK'";
+  const parsed = await invokeDiagnosticProcess(ps, ["-NoProfile", "-NonInteractive", "-Command", cmd], { windowsHide: true, timeout: 15000, maxBuffer: 4096 });
+  assert.match(parsed.stdout, /PARSE_OK/);
+  const live = await inspectKtkAcceptanceTask({ invokeCommand: invokeDiagnosticProcess });
+  assert.equal(live.task_trusted, false);
+  assert.equal(live.inspect_failure, "scheduler_lookup");
 });
 
 test("MCP exposes only fixed acceptance plans and confirmations with updater authorization", async () => {
