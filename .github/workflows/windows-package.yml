@@ -103,7 +103,7 @@ jobs:
       - name: Parse Windows PowerShell 5.1 and service XML (no execution)
         shell: powershell
         run: |
-          foreach ($file in @('scripts/Install-KTKMCP.ps1','scripts/Activate-KTKMCP.ps1','scripts/Verify-KTKPackage.ps1','scripts/Maintain-KTKMCP.ps1','scripts/Run-KTKAcceptance.ps1','scripts/Assert-KTKStaged.ps1','scripts/Show-KTKLocalAI.ps1','scripts/Run-KTKIntegratedAcceptance.ps1','scripts/Install-KTKUpdater.ps1','scripts/Upgrade-KTKUpdaterOnce.ps1','scripts/Set-KTKLocalAIOptIn.ps1','scripts/Run-KTKRemoteUpdate.ps1','scripts/Install-KTKUserUpdater.ps1','scripts/Apply-KTKUnifiedRelease.ps1','scripts/Sync-KTKUserRunner.ps1')) {
+          foreach ($file in @('scripts/Install-KTKMCP.ps1','scripts/Activate-KTKMCP.ps1','scripts/Verify-KTKPackage.ps1','scripts/Maintain-KTKMCP.ps1','scripts/Run-KTKAcceptance.ps1','scripts/Assert-KTKStaged.ps1','scripts/Show-KTKLocalAI.ps1','scripts/Run-KTKIntegratedAcceptance.ps1','scripts/Install-KTKUpdater.ps1','scripts/Upgrade-KTKUpdaterOnce.ps1','scripts/Set-KTKLocalAIOptIn.ps1','scripts/Run-KTKRemoteUpdate.ps1','scripts/Install-KTKUserUpdater.ps1','scripts/Apply-KTKUnifiedRelease.ps1','scripts/Sync-KTKUserRunner.ps1','scripts/Provision-KTKMobileKey.ps1')) {
             $errors = $null
             $tokens = $null
             $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file).Path, [ref]$tokens, [ref]$errors)
