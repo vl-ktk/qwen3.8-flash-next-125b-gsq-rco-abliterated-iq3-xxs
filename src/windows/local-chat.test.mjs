@@ -44,10 +44,14 @@ test("loopback owner chat loads, answers with context, drains, and reloads only 
   const state = async () => (await (await request("status")).json()).state;
   const page = await fetch(origin);
   assert.match(page.headers.get("content-security-policy"), /frame-ancestors 'none'/);
-  assert.match(await page.text(), /Загрузить/);
+  const html = await page.text();
+  assert.match(html, /Загрузить/);
+  assert.match(html, /maxlength="16384"/);
   const client = await fetch(origin + "/chat.js");
   const script = await client.text();
   assert.doesNotThrow(() => new Script(script));
+  assert.match(script, /messages\.slice\(-40\)/);
+  assert.ok(script.includes("while (keep.reduce((size, item) => size + item.content.length, text.length) > 80000)"));
 
   assert.equal(await state(), "unloaded");
   assert.equal((await request("status", { headers: { authorization: "" } })).status, 403);
