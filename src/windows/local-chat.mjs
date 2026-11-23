@@ -1,6 +1,6 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
-import { chatHtml, chatScript, chatStyle } from "./local-chat-ui.mjs";
+import { chatHtml, chatScript, chatStyle, chatManifest, chatIcon } from "./local-chat-ui.mjs";
 
 const LOOPBACK = "127.0.0.1";
 const MAX_BODY = 131_072;
@@ -10,7 +10,7 @@ function send(response, status, value, type = "application/json; charset=utf-8")
   response.writeHead(status, {
     "Content-Type": type,
     "Cache-Control": "no-store",
-    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; manifest-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
   });
@@ -47,6 +47,8 @@ export async function startLocalChat({ lifecycle, port = 18766 } = {}) {
       if (url === "/") return send(response, 200, chatHtml, "text/html; charset=utf-8");
       if (url === "/chat.js") return send(response, 200, chatScript, "text/javascript; charset=utf-8");
       if (url === "/chat.css") return send(response, 200, chatStyle, "text/css; charset=utf-8");
+      if (url === "/manifest.webmanifest") return send(response, 200, chatManifest, "application/manifest+json; charset=utf-8");
+      if (url === "/icon.svg") return send(response, 200, chatIcon, "image/svg+xml; charset=utf-8");
     }
     const supplied = Buffer.from(headers.authorization ?? "");
     if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected) ||
