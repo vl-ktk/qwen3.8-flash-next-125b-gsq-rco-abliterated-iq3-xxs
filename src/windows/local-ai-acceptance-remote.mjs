@@ -475,8 +475,9 @@ export async function queueKtkAcceptanceJob(job, { dataRoot, invokeCommand = inv
 
 export async function inspectKtkAcceptanceTask({ invokeCommand = invoke } = {}) {
   let inspectorPhase = "powershell_execution";
+  // Keep report inspection independent of Strata log telemetry. The separate
+  // diagnostics endpoint handles logs; it cannot mask valid CUDA receipts.
   const script = `$ErrorActionPreference='Stop';
-    ${runtimeEvidencePowerShell}
     $inspectStage='scheduler_lookup';
     try {
     $u=Get-ScheduledTask -TaskName 'KTKQwenUserUpdater' -TaskPath '\\' -ErrorAction Stop;
@@ -504,7 +505,7 @@ export async function inspectKtkAcceptanceTask({ invokeCommand = invoke } = {}) 
     $lastRun=$null;if ($info.LastRunTime.Year -gt 2000) { $lastRun=$info.LastRunTime.ToUniversalTime().ToString('o') };
     # Status must not fail because the OPTIONAL Strata log metadata is unavailable.
     $runtimeDiag=$null;
-    try { $runtimeDiag=Read-KTKRuntimeEvidence $local } catch { $runtimeDiag=$null };
+    # No Strata logs, GPU calls, or 12KB diagnostic function in a status read.
     $out=@{task_trusted=$true;task_state=[string]$t.State;task_last_result=[long]$info.LastTaskResult;task_last_run_utc=$lastRun;report=$null;runtime_diagnostic=$runtimeDiag};
     $inspectStage='report_metadata';
     $file=Join-Path $reports 'cuda-acceptance.json';
@@ -527,7 +528,8 @@ export async function inspectKtkAcceptanceTask({ invokeCommand = invoke } = {}) 
   const sys = process.env.SystemRoot ?? "C:\\Windows";
   try {
     const result = await invokeCommand(path.win32.join(sys, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
-      ["-NoProfile", "-NonInteractive", "-Command", script], { shell: false, windowsHide: true, timeout: 20000, maxBuffer: 32768 });
+      ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
+      { shell: false, windowsHide: true, timeout: 20000, maxBuffer: 32768 });
     inspectorPhase = "response_decode";
     const raw = JSON.parse(result.stdout.replace(/^\uFEFF/, "").trim());
     inspectorPhase = "contract_validation";
