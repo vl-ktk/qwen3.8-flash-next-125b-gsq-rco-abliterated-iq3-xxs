@@ -46,6 +46,42 @@ export async function readMobileKey(localAppData, { inspect = lstat, read = read
   return key;
 }
 
+// Read-only Windows DACL check. An installer must first provision a protected
+// file: owner SID = interactive user; inheritance disabled; allow ACEs for only
+// owner, SYSTEM and Administrators. This method NEVER modifies ACLs.
+export async function verifyMobileKeyAcl(localAppData, { systemRoot = process.env.SystemRoot,
+  run = exec } = {}) {
+  if (typeof systemRoot !== "string" || !path.win32.isAbsolute(systemRoot) ||
+      path.win32.normalize(localAppData).toLowerCase() !==
+      path.win32.normalize(process.env.LOCALAPPDATA || "").toLowerCase()) {
+    fail("mobile_runner_acl_environment_untrusted");
+  }
+  const ps = path.win32.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const script = [
+    "$ErrorActionPreference='Stop'",
+    "$p=Join-Path (Join-Path (Join-Path $env:LOCALAPPDATA 'KTK') 'LocalAI') 'mobile-origin.key'",
+    "$identity=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
+    "$acl=Get-Acl -LiteralPath $p",
+    "if ($acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value -ne $identity) { throw 'untrusted_owner' }",
+    "if (-not $acl.AreAccessRulesProtected) { throw 'acl_inheritance_enabled' }",
+    "$allowed=@($identity,'S-1-5-18','S-1-5-32-544')",
+    "$hasOwner=$false",
+    "foreach($ace in $acl.Access) { if($ace.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Allow) { $sid=$ace.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value; if($allowed -notcontains $sid) { throw 'untrusted_ace' }; if($sid -eq $identity) { $hasOwner=$true } } }",
+    "if(-not $hasOwner) { throw 'owner_access_missing' }",
+    "Write-Output 'KTK_MOBILE_ACL_OK'"
+  ].join("; ");
+  let stdout;
+  try {
+    ({ stdout } = await run(ps, ["-NoProfile", "-NonInteractive", "-Command", script], {
+      windowsHide: true, timeout: 6000, maxBuffer: 4096
+    }));
+  } catch { fail("mobile_runner_acl_unverified"); }
+  if (typeof stdout !== "string" || stdout.trim() !== "KTK_MOBILE_ACL_OK") {
+    fail("mobile_runner_acl_unverified");
+  }
+  return true;
+}
+
 async function windowsGroups(systemRoot = process.env.SystemRoot) {
   if (typeof systemRoot !== "string" || !path.win32.isAbsolute(systemRoot)) {
     fail("mobile_runner_system_root_untrusted");
@@ -62,7 +98,7 @@ async function windowsGroups(systemRoot = process.env.SystemRoot) {
 export async function launchMobilePanel({
   platform = process.platform, arch = process.arch,
   localAppData = process.env.LOCALAPPDATA, groups = windowsGroups,
-  inspect = lstat, read = readFile, engine = createSc117StrataEngine,
+  inspect = lstat, read = readFile, acl = verifyMobileKeyAcl, engine = createSc117StrataEngine,
   startOrigin = startMobileChatOrigin
 } = {}) {
   if (typeof localAppData !== "string" || !path.win32.isAbsolute(localAppData)) {
@@ -70,6 +106,7 @@ export async function launchMobilePanel({
   }
   const tokenGroups = await groups();
   validateMobileUser({ platform, arch, localAppData, groups: tokenGroups });
+  await acl(localAppData); // Refuse startup if original-user key ACLs cannot be verified.
   const sharedKey = await readMobileKey(localAppData, { inspect, read });
   const lifecycle = createSc117ManualLifecycle({ engine: engine() });
   // The engine does not start until an authenticated, explicit /api/load request.
