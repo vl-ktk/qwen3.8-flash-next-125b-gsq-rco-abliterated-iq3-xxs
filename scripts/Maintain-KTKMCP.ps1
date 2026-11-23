@@ -52,6 +52,8 @@ function Set-ManualStopped {
 # sharing/lock errors; preserve all other failures and rollback behavior.
 function Move-KTKRootToRollback([string]$Source, [string]$Destination) {
     for ($attempt=0; $attempt -lt 6; $attempt++) {
+        # Never rename onto an existing/foreign rollback path.
+        if (Test-Path -LiteralPath $Destination) { throw 'ktk_root_swap_destination_exists' }
         try {
             [IO.Directory]::Move($Source, $Destination)
             return
