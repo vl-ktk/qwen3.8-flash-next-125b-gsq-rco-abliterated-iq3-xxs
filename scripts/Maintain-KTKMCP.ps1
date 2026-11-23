@@ -47,6 +47,36 @@ function Set-ManualStopped {
         }
     }
 }
+# Windows SCM can report Stopped just before the WinSW process releases
+# a final handle on its own executable tree. Retry only known transient
+# sharing/lock errors; preserve all other failures and rollback behavior.
+function Move-KTKRootToRollback([string]$Source, [string]$Destination) {
+    for ($attempt=0; $attempt -lt 6; $attempt++) {
+        # Never rename onto an existing/foreign rollback path.
+        if (Test-Path -LiteralPath $Destination) { throw 'ktk_root_swap_destination_exists' }
+        try {
+            [IO.Directory]::Move($Source, $Destination)
+            return
+        } catch {
+            $cause = $_.Exception
+            for ($depth=0; $depth -lt 5 -and $cause.InnerException; $depth++) {
+                $cause = $cause.InnerException
+            }
+            $isIo = ($cause -is [IO.IOException]) -or ($cause -is [UnauthorizedAccessException])
+            $winCode = '{0:X8}' -f [int]$cause.HResult
+            # ERROR_SHARING_VIOLATION=32, ERROR_LOCK_VIOLATION=33,
+            # ERROR_ACCESS_DENIED=5; never retry missing/foreign destinations.
+            if (-not $isIo) { throw 'ktk_root_swap_unclassified_exception' }
+            if ($winCode -in @('800700B7','80070050')) { throw 'ktk_root_swap_destination_exists' }
+            if ($winCode -eq '80070091') { throw 'ktk_root_swap_destination_not_empty' }
+            if ($winCode -in @('80070002','80070003')) { throw 'ktk_root_swap_source_missing' }
+            if ($winCode -notin @('80070020','80070021','80070005')) { throw 'ktk_root_swap_io_other' }
+            if ($attempt -eq 5) { throw 'ktk_root_swap_transient_lock_exhausted' }
+            Start-Sleep -Milliseconds 750
+        }
+    }
+}
+
 function Assert-OwnedServices([string]$Root) {
     foreach ($name in @('KTKQwenMCP','KTKQwenTunnel')) {
         $record = Get-CimInstance -ClassName Win32_Service -Filter ("Name='{0}'" -f $name)
@@ -272,7 +302,7 @@ try {
             # rollback so the currently running version becomes the new one.
             Remove-Item -LiteralPath $previous -Recurse -Force -ErrorAction Stop
         }
-        [IO.Directory]::Move($root, $previous)
+        Move-KTKRootToRollback $root $previous
         $oldMoved = $true
         [IO.Directory]::Move($stage, $root)
         $newMoved = $true

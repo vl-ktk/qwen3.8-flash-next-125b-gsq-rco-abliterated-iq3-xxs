@@ -104,7 +104,9 @@ test("owner-run live upgrade rotates a preexisting verified rollback only after 
   const stopsServices = maintenance.indexOf("    Set-ManualStopped\n    if ($Action -in @('Update','Repair'))");
   const stagesReplacement = maintenance.indexOf("Set-CodeAcl $stage", stopsServices);
   const rotates = maintenance.indexOf("Remove-Item -LiteralPath $previous -Recurse -Force -ErrorAction Stop", stagesReplacement);
-  const preservesCurrent = maintenance.indexOf("[IO.Directory]::Move($root, $previous)", rotates);
+  const preservesCurrent = maintenance.indexOf("Move-KTKRootToRollback $root $previous", rotates);
+  assert.match(maintenance, /\[IO\.Directory\]::Move\(\$Source, \$Destination\)/);
+  assert.match(maintenance, /ktk_root_swap_transient_lock_exhausted/);
   assert.ok(verifies !== -1 && verifies < checksBackup && checksBackup < verifiesBackup);
   assert.ok(verifiesBackup < stopsServices && stopsServices < stagesReplacement);
   assert.ok(stagesReplacement < rotates && rotates < preservesCurrent);
