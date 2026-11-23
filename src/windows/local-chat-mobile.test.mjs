@@ -61,7 +61,7 @@ function boot(storage = new Map(), replyText = "<script>alert(1)</script>", remo
       querySelector: selector => remote && selector === "meta[name=qwen-remote-mode]" ? { content: "access" } : null,
       createElement: tag => new Element(tag)
     },
-    location: { hash: remote ? "" : "#" + "a".repeat(43), pathname: "/" },
+    location: { hash: "#" + "a".repeat(43), pathname: "/" },
     history: { replaceState() {} },
     crypto: { randomUUID: () => "12345678-1234-1234-1234-" + String(++count).padStart(12, "0") },
     localStorage, sessionStorage, fetch,
@@ -127,7 +127,7 @@ test("remote Access client uses same-origin API without a local bearer token", a
   const { elements, calls, sessions } = boot(new Map(), "Qwen", true);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(elements.message.disabled, false);
-  assert.equal(sessions.size, 0);
+  assert.equal(sessions.size, 0, "Access mode must not persist URL fragment bearer");
   elements.message.value = "Привет";
   await elements.composer.events.submit({ preventDefault() {} });
   const generate = calls.find(call => call.url === "/api/generate");
