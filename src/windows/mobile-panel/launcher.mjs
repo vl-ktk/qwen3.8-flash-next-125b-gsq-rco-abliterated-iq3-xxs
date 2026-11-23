@@ -108,7 +108,7 @@ export async function launchMobilePanel({
   validateMobileUser({ platform, arch, localAppData, groups: tokenGroups });
   await acl(localAppData); // Refuse startup if original-user key ACLs cannot be verified.
   const sharedKey = await readMobileKey(localAppData, { inspect, read });
-  const lifecycle = createSc117ManualLifecycle({ engine: engine() });
+  const lifecycle = createSc117ManualLifecycle({ engine: engine({ freedomProfile: true }) });
   // The engine does not start until an authenticated, explicit /api/load request.
   const panel = await startOrigin({ lifecycle, sharedKey, port: 18767, storeFile: path.win32.join(localAppData, "KTK", "LocalAI", "mobile-history.sqlite") });
   return { panel, lifecycle };

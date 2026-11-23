@@ -53,7 +53,7 @@ test("real Strata adapter does not truncate thinking or final answers at 256 tok
   assert.ok(request);
   const body = JSON.parse(request.options.body);
   assert.equal(body.model, "ktk-sc117-iq3xxs");
-  assert.ok(!Object.hasOwn(body, "max_tokens"), "the pinned model/server owns the output budget");
+  assert.equal(body.max_tokens, -1, "explicit engine-supported uncapped mode overrides shared output defaults");
   assert.deepEqual(body.messages, [{ role: "user", content: "19+23?" }]);
   assert.equal(request.options.signal, undefined, "generation has no application timer");
 });

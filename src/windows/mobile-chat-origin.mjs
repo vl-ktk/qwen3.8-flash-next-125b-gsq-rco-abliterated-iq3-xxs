@@ -15,8 +15,8 @@ const ASSETS = new Map([
   ["/manifest.webmanifest", [chatManifest, "application/manifest+json; charset=utf-8"]],
   ["/icon.svg", [chatIcon, "image/svg+xml; charset=utf-8"]]
 ]);
-const API = new Set(["/api/status", "/api/load", "/api/unload", "/api/generate", "/api/history", "/api/generation", "/api/stop"]);
-const GET_API = new Set(["/api/status", "/api/history", "/api/generation"]);
+const API = new Set(["/api/status", "/api/load", "/api/unload", "/api/generate", "/api/history", "/api/generation", "/api/stop", "/api/inference", "/api/events"]);
+const GET_API = new Set(["/api/status", "/api/history", "/api/generation", "/api/inference", "/api/events"]);
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; manifest-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 const fail = (status, code) => ({ status, code });
 function write(response, status, value, type = "application/json; charset=utf-8") {
@@ -85,6 +85,7 @@ export async function startMobileChatOrigin({ lifecycle, sharedKey, port = 18767
   let closing = false;
   let authority;
   let store, running = null;
+  const subscriptions = new Set();
   const history = () => store.get("history") || { revision: 0, items: [], activeId: "" };
   const jobView = () => {
     const job = store.get("generation");
@@ -106,8 +107,40 @@ export async function startMobileChatOrigin({ lifecycle, sharedKey, port = 18767
       if (!verifySignature({ headers, method, path, body, key, used, clock })) {
         return write(response, 403, { error: "mobile_origin_auth_denied" });
       }
+      // Preserve the short anti-replay window across origin process restarts.
+      try { store.put("replay", [...used]); }
+      catch { return write(response, 503, { error: "mobile_store_unavailable" }); }
       if (closing) return write(response, 503, { error: "mobile_origin_closing" });
       try {
+        if (method === "GET" && path === "/api/events") {
+          response.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff", "Content-Security-Policy": CSP, "Referrer-Policy": "no-referrer" });
+          response.flushHeaders();
+          let lastVersion = "", lastId = "", textLength = 0, reasoningLength = 0;
+          const sendUpdate = () => {
+            try {
+              const meta = store.get("generation");
+              const version = meta ? meta.id + ":" + meta.state + ":" + (running?.sequence || 0) : "none";
+              if (version === lastVersion) return;
+              lastVersion = version;
+              const job = jobView();
+              if (!job) return;
+              const replace = lastId !== job.id;
+              if (replace) { textLength = 0; reasoningLength = 0; }
+              const { text, reasoning, ...metadata } = job;
+              const event = { ...metadata, replace, textDelta: text.slice(textLength), reasoningDelta: reasoning.slice(reasoningLength) };
+              lastId = job.id; textLength = text.length; reasoningLength = reasoning.length;
+              if (!response.write("data: " + JSON.stringify(event) + "\n\n")) response.end();
+            } catch { response.end(); }
+          };
+          const updates = setInterval(sendUpdate, 250);
+          const heartbeat = setInterval(() => { if (!response.write(": heartbeat\n\n")) response.end(); }, 15000);
+          subscriptions.add(response);
+          response.once("close", () => { clearInterval(updates); clearInterval(heartbeat); subscriptions.delete(response); });
+          sendUpdate();
+          return;
+        }
+        if (method === "GET" && path === "/api/inference") return write(response, 200, await lifecycle.describe());
         if (method === "GET" && path === "/api/history") return write(response, 200, history());
         if (method === "GET" && path === "/api/generation") return write(response, 200, { generation: jobView() });
         if (method === "POST" && path === "/api/history") {
@@ -147,20 +180,25 @@ export async function startMobileChatOrigin({ lifecycle, sharedKey, port = 18767
             state: "running", startedAt: clock(), parameters: value.parameters || {} };
           store.transaction(() => { store.put("generation", job); store.put("request:" + value.requestId, { id: job.id }); });
           const controller = new AbortController();
-          running = { controller };
+          running = { controller, sequence: 0 };
           let seq = 0;
           void (async () => {
             try {
               const result = await lifecycle.generate({ messages: conversation.messages.map(({ role, content }) => ({ role, content })),
                 parameters: job.parameters, signal: controller.signal,
-                onDelta: delta => store.append(job.id, seq++, { text: delta.text || "", reasoning: delta.reasoning || "" }) });
+                onDelta: delta => {
+                  store.append(job.id, seq++, { text: delta.text || "", reasoning: delta.reasoning || "" });
+                  running.sequence = seq;
+                } });
               // Non-streaming test adapters may return one complete answer.
               if (!seq) store.append(job.id, seq++, { text: result.text, reasoning: result.reasoning || "" });
               job.state = "completed"; job.finish_reason = result.finish_reason; job.usage = result.usage;
+              job.timings = result.timings;
               job.runtime_observation = result.runtime_observation;
-            } catch {
+            } catch (error) {
               job.state = controller.signal.aborted ? "stopped" : "error";
-              job.error = controller.signal.aborted ? undefined : "mobile_generation_failed";
+              job.error = controller.signal.aborted ? undefined : error?.code === "sc117_lifecycle_context_exhausted"
+                ? "sc117_lifecycle_context_exhausted" : "mobile_generation_failed";
             } finally {
               job.endedAt = clock();
               try {
@@ -183,8 +221,9 @@ export async function startMobileChatOrigin({ lifecycle, sharedKey, port = 18767
         if (method === "GET" && path === "/api/status") {
           return write(response, 200, { ...lifecycle.status(), can_unload: lifecycle.canUnload() });
         }
-        if (method === "POST" && path === "/api/load" && body.length === 0) {
-          return write(response, 200, await lifecycle.load(OWNER));
+        if (method === "POST" && path === "/api/load") {
+          const runtimeOptions = body.length ? JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body)) : {};
+          return write(response, 200, await lifecycle.load(body.length ? { ...OWNER, runtimeOptions } : OWNER));
         }
         if (method === "POST" && path === "/api/unload" && body.length === 0) {
           return write(response, 200, await lifecycle.unload(OWNER));
@@ -207,6 +246,7 @@ export async function startMobileChatOrigin({ lifecycle, sharedKey, port = 18767
   authority = LOOPBACK + ":" + server.address().port;
   try {
     store = openMobileStore(storeFile, sharedKey);
+    for (const [nonce, expiry] of store.get("replay") || []) used.set(nonce, expiry);
     const previous = store.get("generation");
     if (previous?.state === "running") {
       previous.state = "interrupted"; previous.endedAt = clock();
@@ -221,13 +261,14 @@ export async function startMobileChatOrigin({ lifecycle, sharedKey, port = 18767
         store.put("generation", previous);
       });
     }
-  } catch (error) { await new Promise(resolve => server.close(resolve)); throw error; }
+  } catch (error) { store?.close(); await new Promise(resolve => server.close(resolve)); throw error; }
   return {
     url: "http://" + authority,
     async close() {
       if (closing) return true;
       if (lifecycle.status().state !== "unloaded") return false;
       closing = true;
+      for (const response of subscriptions) response.end();
       await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
       store.close();
       return true;

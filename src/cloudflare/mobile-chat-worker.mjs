@@ -7,7 +7,7 @@ const TYPES = Object.freeze({
   "/manifest.webmanifest": "application/manifest+json; charset=utf-8",
   "/icon.svg": "image/svg+xml; charset=utf-8",
 });
-const API = new Set(["/api/status", "/api/load", "/api/unload", "/api/generate", "/api/history", "/api/generation", "/api/stop"]);
+const API = new Set(["/api/status", "/api/load", "/api/unload", "/api/generate", "/api/history", "/api/generation", "/api/stop", "/api/inference", "/api/events"]);
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; manifest-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 const encoder = new TextEncoder();
 const JWKS_CACHE_MS = 300000;
@@ -103,7 +103,7 @@ export async function handleMobileRequest(request, env, fetchKeys = fetch) {
     return makeResponse(404, "not_found");
   }
   const isPost = request.method === "POST" && ["/api/load", "/api/unload", "/api/generate", "/api/history", "/api/generation", "/api/stop"].includes(url.pathname);
-  const isGet = request.method === "GET" && (url.pathname === "/" || Object.hasOwn(TYPES, url.pathname) || ["/api/status", "/api/history", "/api/generation"].includes(url.pathname));
+  const isGet = request.method === "GET" && (url.pathname === "/" || Object.hasOwn(TYPES, url.pathname) || ["/api/status", "/api/history", "/api/generation", "/api/inference", "/api/events"].includes(url.pathname));
   if (!isPost && !isGet) return makeResponse(405, "method_not_allowed");
   if (request.headers.has("origin") && request.headers.get("origin") !== url.origin) return makeResponse(403, "origin_denied");
   if (isPost && request.headers.get("origin") !== url.origin) return makeResponse(403, "origin_denied");
@@ -134,7 +134,7 @@ export async function handleMobileRequest(request, env, fetchKeys = fetch) {
       const all = new Uint8Array(size);
       let at = 0;
       for (const chunk of chunks) { all.set(chunk, at); at += chunk.byteLength; }
-      if (!["/api/generate", "/api/history", "/api/generation"].includes(url.pathname) && size) return makeResponse(400, "unexpected_body");
+      if (!["/api/generate", "/api/history", "/api/generation", "/api/load"].includes(url.pathname) && size) return makeResponse(400, "unexpected_body");
       body = new TextDecoder("utf-8", { fatal: true }).decode(all);
     } catch { return makeResponse(400, "invalid_body"); }
   }
@@ -150,7 +150,7 @@ export async function handleMobileRequest(request, env, fetchKeys = fetch) {
     return makeResponse(502, "origin_redirect_denied");
   }
   const responseHeaders = new Headers({
-    "content-type": TYPES[url.pathname] ?? "application/json; charset=utf-8", "cache-control": "no-store",
+    "content-type": url.pathname === "/api/events" && upstream.ok ? "text/event-stream; charset=utf-8" : TYPES[url.pathname] ?? "application/json; charset=utf-8", "cache-control": "no-store",
     "content-security-policy": CSP, "referrer-policy": "no-referrer", "x-content-type-options": "nosniff"
   });
   if (url.pathname === "/" && upstream.ok) {

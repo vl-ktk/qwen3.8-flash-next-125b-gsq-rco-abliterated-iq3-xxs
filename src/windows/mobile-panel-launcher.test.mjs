@@ -40,6 +40,7 @@ test("original-user launcher starts only a listener and never starts model", asy
   assert.equal(startCount, 0);
   assert.equal(captured.port, 18767);
   assert.equal(captured.sharedKey, SECRET);
+  assert.equal(captured.storeFile, path.win32.join(LOCAL, "KTK", "LocalAI", "mobile-history.sqlite"));
   assert.equal(result.lifecycle.status().state, "unloaded");
   assert.equal(result.panel.url, "http://127.0.0.1:18767");
 });

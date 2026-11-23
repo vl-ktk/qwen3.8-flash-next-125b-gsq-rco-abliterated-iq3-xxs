@@ -64,6 +64,17 @@ test("HTTP generation survives client disconnect, persists partial output, stops
   const progress = (await request("/api/generation")).body.generation;
   assert.equal(progress.text, "  exact 🙂\n<script>inert</script>  ");
   assert.equal(progress.state, "running");
+  const stream = await fetch(origin.url + "/api/events", {
+    headers: sign("GET", "/api/events", "", randomBytes(16).toString("base64url"))
+  });
+  assert.match(stream.headers.get("content-type"), /text\/event-stream/);
+  const reader = stream.body.getReader();
+  const frame = new TextDecoder().decode((await reader.read()).value);
+  const update = JSON.parse(frame.split("\n").find(x => x.startsWith("data: ")).slice(6));
+  assert.equal(update.textDelta, progress.text);
+  assert.equal(update.replace, true);
+  await reader.cancel();
+  assert.equal(lifecycle.status().state, "busy", "SSE disconnect does not cancel compute");
   await request("/api/stop", undefined, true);
   for (let i = 0; i < 100 && lifecycle.status().state === "busy"; i++) await new Promise(resolve => setTimeout(resolve, 5));
   assert.equal((await request("/api/generation")).body.generation.state, "stopped");

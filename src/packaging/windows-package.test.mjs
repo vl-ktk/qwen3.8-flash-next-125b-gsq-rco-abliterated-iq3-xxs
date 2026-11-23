@@ -59,6 +59,8 @@ async function fixture(t) {
   await writeFile(path.join(sourceRoot, "scripts/Start-KTKLocalChat.cmd"), "@echo off\n");
   await writeFile(path.join(sourceRoot, "scripts/Start-KTKLocalChat.mjs"), "export const launcher = true;\n");
   await writeFile(path.join(sourceRoot, "scripts/Provision-KTKMobileKey.ps1"), "# read-only default; owner-only opt-in, no secrets bundled\n");
+  await writeFile(path.join(sourceRoot, "scripts/Sync-KTKMobileKey.ps1"), "# explicit owner-only secret synchronization\n");
+  await writeFile(path.join(sourceRoot, "scripts/Configure-KTKMobileStartup.ps1"), "# explicit owner-only startup configuration\n");
   await writeFile(path.join(sourceRoot, "scripts/Start-KTKMobileChat.cmd"), "@echo off\r\nrem manual mobile only\r\n");
   await writeFile(path.join(sourceRoot, "config/KTKQwenMCP.xml"), "<service><id>KTKQwenMCP</id></service>\n");
   await writeFile(path.join(sourceRoot, "config/KTKQwenTunnel.xml"), "<service><id>KTKQwenTunnel</id></service>\n");
@@ -89,7 +91,7 @@ async function fixture(t) {
 test("step 15 payload is reproducible, manifest-verified, without secrets or install actions", async t => {
   const f = await fixture(t);
   const result = await buildWindowsPackage(f);
-  assert.equal(result.fileCount, 79);
+  assert.equal(result.fileCount, 81);
   assert.equal(result.manifest.ready_for_installation, false);
   assert.equal(result.manifest.source_commit, f.sourceSha);
   assert.equal(result.manifest.target, "windows-x64");
@@ -99,7 +101,7 @@ test("step 15 payload is reproducible, manifest-verified, without secrets or ins
   assert.equal(result.sha256, await sha256File(f.outFile));
   assert.equal((await readFile(f.outFile + ".sha256", "utf8")).trim(), `${result.sha256}  ${path.basename(f.outFile)}`);
   const zipFiles = (await run("unzip", ["-Z1", f.outFile])).stdout.trim().split("\n");
-  assert.equal(zipFiles.length, 79);
+  assert.equal(zipFiles.length, 81);
   for (const file of ["Run-KTKCUDAAcceptance.mjs", "Register-KTKCUDAAcceptance.ps1", "runtime/local-ai-acceptance-remote.mjs", "runtime/sc117-acceptance.mjs"]) {
     assert.ok(zipFiles.includes(file));
     assert.ok(result.manifest.files.some(item => item.path === file));
@@ -158,7 +160,7 @@ test("step 15 payload is reproducible, manifest-verified, without secrets or ins
   assert.equal(zipFiles.some(name => /(?:^|\/)\.env(?:$|\.)|\.test\.mjs$|key\.pem|private|\.git|token/i.test(name)), false);
   assert.doesNotMatch((await readZip(f.outFile, "README.txt")).toString("utf8"), /DO_NOT_BUNDLE_SECRET/);
   const manifest = JSON.parse(await readZip(f.outFile, "MANIFEST.json"));
-  assert.equal(manifest.files.length, 77);
+  assert.equal(manifest.files.length, 79);
   for (const record of manifest.files) assert.equal(fakeHash(await readZip(f.outFile, record.path)), record.sha256);
   await assert.rejects(() => buildWindowsPackage(f), /package_output_exists/);
   const other = { ...f, outFile: path.join(f.root, "out", "second.zip") };

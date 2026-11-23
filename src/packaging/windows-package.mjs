@@ -137,6 +137,8 @@ export async function buildWindowsPackage({ sourceRoot, vendorDir, outFile, sour
     // Source-only mobile transport: files in staged ZIP, no installer registration,
     // no key material, no service/task creation or automatic model startup.
     await include(path.join(sourceRoot, "scripts/Provision-KTKMobileKey.ps1"), "Provision-KTKMobileKey.ps1");
+    await include(path.join(sourceRoot, "scripts/Sync-KTKMobileKey.ps1"), "Sync-KTKMobileKey.ps1");
+    await include(path.join(sourceRoot, "scripts/Configure-KTKMobileStartup.ps1"), "Configure-KTKMobileStartup.ps1");
     await include(path.join(sourceRoot, "scripts/Start-KTKMobileChat.cmd"), "Start-KTKMobileChat.cmd");
     await include(path.join(sourceRoot, "config/KTKQwenMCP.xml"), "services/KTKQwenMCP.xml");
     await include(path.join(sourceRoot, "config/KTKQwenTunnel.xml"), "services/KTKQwenTunnel.xml");
