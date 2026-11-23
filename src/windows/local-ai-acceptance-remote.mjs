@@ -474,6 +474,7 @@ export async function queueKtkAcceptanceJob(job, { dataRoot, invokeCommand = inv
 }
 
 export async function inspectKtkAcceptanceTask({ invokeCommand = invoke } = {}) {
+  let inspectorPhase = "powershell_execution";
   const script = `$ErrorActionPreference='Stop';
     ${runtimeEvidencePowerShell}
     $inspectStage='scheduler_lookup';
@@ -527,7 +528,9 @@ export async function inspectKtkAcceptanceTask({ invokeCommand = invoke } = {}) 
   try {
     const result = await invokeCommand(path.win32.join(sys, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
       ["-NoProfile", "-NonInteractive", "-Command", script], { shell: false, windowsHide: true, timeout: 20000, maxBuffer: 32768 });
-    const raw = JSON.parse(result.stdout);
+    inspectorPhase = "response_decode";
+    const raw = JSON.parse(result.stdout.replace(/^\uFEFF/, "").trim());
+    inspectorPhase = "contract_validation";
     if (raw?.task_trusted === false) {
       const stages = new Set(["scheduler_lookup", "task_identity", "scheduler_info", "report_metadata", "report_parse", "job_receipt", "serialize"]);
       return { task_trusted: false, task_state: "unknown", status: "unknown",
@@ -571,8 +574,10 @@ export async function inspectKtkAcceptanceTask({ invokeCommand = invoke } = {}) 
   } catch (error) {
     const inspect_failure = error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" ? "probe_output_limit" :
       error?.killed === true ? "probe_timeout" :
+      inspectorPhase === "response_decode" ? "probe_json_invalid" :
       error?.code === "acceptance_report_untrusted" ? "report_contract" :
-      error?.code === "acceptance_task_untrusted" ? "task_contract" : "probe_unavailable";
+      error?.code === "acceptance_task_untrusted" ? "task_contract" :
+      inspectorPhase === "contract_validation" ? "probe_contract_invalid" : "probe_execution_failed";
     return { task_trusted: false, task_state: "unknown", status: "unknown", inspect_failure, independent_verification: false };
   }
 }
