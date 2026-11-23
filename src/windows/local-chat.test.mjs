@@ -45,7 +45,9 @@ test("loopback owner chat loads, answers with context, drains, and reloads only 
   const page = await fetch(origin);
   assert.match(page.headers.get("content-security-policy"), /frame-ancestors 'none'/);
   assert.match(await page.text(), /Загрузить/);
-  const client = await fetch(origin + "/chat.js");
+  // Expanded compose field is bounded by the runtime conversation window.
+  // HTML has already been read above; validate the exported template directly.
+    const client = await fetch(origin + "/chat.js");
   const script = await client.text();
   assert.doesNotThrow(() => new Script(script));
 
