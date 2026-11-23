@@ -64,7 +64,11 @@ function Move-KTKRootToRollback([string]$Source, [string]$Destination) {
             $winCode = '{0:X8}' -f [int]$cause.HResult
             # ERROR_SHARING_VIOLATION=32, ERROR_LOCK_VIOLATION=33,
             # ERROR_ACCESS_DENIED=5; never retry missing/foreign destinations.
-            if (-not $isIo -or $winCode -notin @('80070020','80070021','80070005')) { throw }
+            if (-not $isIo) { throw 'ktk_root_swap_unclassified_exception' }
+            if ($winCode -in @('800700B7','80070050')) { throw 'ktk_root_swap_destination_exists' }
+            if ($winCode -eq '80070091') { throw 'ktk_root_swap_destination_not_empty' }
+            if ($winCode -in @('80070002','80070003')) { throw 'ktk_root_swap_source_missing' }
+            if ($winCode -notin @('80070020','80070021','80070005')) { throw 'ktk_root_swap_io_other' }
             if ($attempt -eq 5) { throw 'ktk_root_swap_transient_lock_exhausted' }
             Start-Sleep -Milliseconds 750
         }
