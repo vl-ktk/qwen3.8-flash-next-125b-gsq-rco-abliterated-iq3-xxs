@@ -3,7 +3,6 @@ import { createServer } from "node:http";
 import { chatHtml, chatScript, chatStyle, chatManifest, chatIcon } from "./local-chat-ui.mjs";
 
 const LOOPBACK = "127.0.0.1";
-const MAX_BODY = 131_072;
 const OWNER = Object.freeze({ ownerApproved: true });
 
 function send(response, status, value, type = "application/json; charset=utf-8") {
@@ -23,7 +22,6 @@ async function readMessages(request) {
   let bytes = 0;
   for await (const chunk of request) {
     bytes += chunk.length;
-    if (bytes > MAX_BODY) throw new Error();
     chunks.push(chunk);
   }
   const input = JSON.parse(Buffer.concat(chunks).toString("utf8"));

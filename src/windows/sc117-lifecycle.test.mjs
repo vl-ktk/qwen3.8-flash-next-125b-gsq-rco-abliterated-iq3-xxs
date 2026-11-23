@@ -30,7 +30,7 @@ test("real Strata adapter does not truncate thinking or final answers at 256 tok
   assert.equal(body.model, "ktk-sc117-iq3xxs");
   assert.ok(!Object.hasOwn(body, "max_tokens"), "the pinned model/server owns the output budget");
   assert.deepEqual(body.messages, [{ role: "user", content: "19+23?" }]);
-  assert.equal(request.options.signal.aborted, false);
+  assert.equal(request.options.signal, undefined, "generation has no application timer");
 });
 
 test("manual controller is unloaded and has no background start on status or request", async () => {
@@ -52,7 +52,7 @@ test("explicit load, bounded generation, and explicit owned unload", async () =>
   assert.deepEqual(calls, ["start", "verify", "generate", "stop"]);
   assert.equal(control.status().model_loaded, false);
   await assert.rejects(control.generate({ prompt: "no auto-load" }), /model_not_loaded/);
-  await assert.rejects(control.generate({ prompt: "a".repeat(16385) }), /prompt_invalid/);
+  await assert.rejects(control.generate({ prompt: "a".repeat(16385) }), /model_not_loaded/);
   assert.deepEqual(calls, ["start", "verify", "generate", "stop"]);
 });
 
@@ -62,10 +62,11 @@ test("local conversation accepts larger prompts and dozens of turns without sile
   engine.generate = async (_handle, _prompt, messages) => { observed = messages; return { text: "ok" }; };
   const controller = createSc117ManualLifecycle({ engine });
   await controller.load({ ownerApproved: true });
-  const messages = Array.from({ length: 41 }, (_, index) => ({ role: index % 2 ? "assistant" : "user", content: "x".repeat(1000) }));
+  const messages = Array.from({ length: 2001 }, (_, index) => ({ role: index % 2 ? "assistant" : "user", content: "x".repeat(1000) }));
   assert.equal((await controller.generate({ messages })).text, "ok");
-  assert.equal(observed.length, 41);
-  await assert.rejects(controller.generate({ messages: [...messages, { role: "assistant", content: "extra" }, { role: "user", content: "extra" }] }), /prompt_invalid/);
+  assert.equal(observed.length, 2001);
+  assert.equal((await controller.generate({ messages: [...messages, { role: "assistant", content: "extra" }, { role: "user", content: " "+"x".repeat(200000)+" " }] })).text, "ok");
+  assert.equal(observed.at(-1).content.length, 200002);
   await controller.unload({ ownerApproved: true });
 });
 

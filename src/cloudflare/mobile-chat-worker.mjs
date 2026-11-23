@@ -9,7 +9,6 @@ const TYPES = Object.freeze({
 });
 const API = new Set(["/api/status", "/api/load", "/api/unload", "/api/generate"]);
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; manifest-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
-const MAX_BODY = 131072;
 const encoder = new TextEncoder();
 const JWKS_CACHE_MS = 300000;
 // Per-isolate short-lived cache avoids fetching Access certs on every 1.4s UI status poll.
@@ -117,7 +116,7 @@ export async function handleMobileRequest(request, env, fetchKeys = fetch) {
       return makeResponse(415, "invalid_content_type");
     }
     const sizeHeader = request.headers.get("content-length");
-    if (sizeHeader !== null && (!/^\d+$/.test(sizeHeader) || Number(sizeHeader) > MAX_BODY)) {
+    if (sizeHeader !== null && (!/^\d+$/.test(sizeHeader))) {
       return makeResponse(413, "message_too_large");
     }
     try {
@@ -129,10 +128,6 @@ export async function handleMobileRequest(request, env, fetchKeys = fetch) {
           const { done, value } = await reader.read();
           if (done) break;
           size += value.byteLength;
-          if (size > MAX_BODY) {
-            await reader.cancel();
-            return makeResponse(413, "message_too_large");
-          }
           chunks.push(value);
         }
       }

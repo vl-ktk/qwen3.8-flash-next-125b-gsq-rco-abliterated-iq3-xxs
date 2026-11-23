@@ -46,12 +46,11 @@ test("loopback owner chat loads, answers with context, drains, and reloads only 
   assert.match(page.headers.get("content-security-policy"), /frame-ancestors 'none'/);
   const html = await page.text();
   assert.match(html, /Загрузить/);
-  assert.match(html, /maxlength="16384"/);
+  assert.doesNotMatch(html, /maxlength=/);
   const client = await fetch(origin + "/chat.js");
   const script = await client.text();
   assert.doesNotThrow(() => new Script(script));
-  assert.match(script, /target\.messages\.slice\(-40\)/);
-  assert.ok(script.includes("while (keep.length && keep.reduce((size, item) => size + item.content.length, text.length) > 80000)"));
+  assert.doesNotMatch(script, /messages\.slice|keep\.splice/);
   assert.ok(script.includes("target.messages.push(user, { role: \"assistant\", content: reply.text });"));
   assert.match(script, /localStorage\.setItem\(storageKey/);
   assert.match(script, /sessionStorage\.setItem\("ktk-chat-session", token\)/);

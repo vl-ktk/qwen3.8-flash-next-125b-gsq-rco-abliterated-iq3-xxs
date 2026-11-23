@@ -4,7 +4,6 @@ import { TextDecoder } from "node:util";
 import { chatHtml, chatScript, chatStyle, chatManifest, chatIcon } from "./local-chat-ui.mjs";
 
 const LOOPBACK = "127.0.0.1";
-const MAX_BODY = 131072;
 const SKEW_SECONDS = 45;
 const OWNER = Object.freeze({ ownerApproved: true });
 const ASSETS = new Map([
@@ -35,7 +34,6 @@ async function readBounded(request) {
   let size = 0;
   for await (const chunk of request) {
     size += chunk.length;
-    if (size > MAX_BODY) throw fail(413, "message_too_large");
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);

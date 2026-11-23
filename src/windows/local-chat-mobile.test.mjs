@@ -135,3 +135,33 @@ test("remote Access client uses same-origin API without a local bearer token", a
   assert.equal(generate.options.headers.Authorization, undefined);
   assert.equal(JSON.parse(generate.options.body).messages[0].content, "Привет");
 });
+
+test("complete history survives restore, new chats and long answers without shell quotas", async () => {
+  const items = Array.from({ length: 101 }, (_, i) => ({
+    id: "12345678-1234-1234-1234-" + String(i + 100).padStart(12, "0"),
+    title: "chat " + i, updatedAt: i,
+    messages: i ? [] : Array.from({ length: 2000 }, (_, j) => ({
+      role: j % 2 ? "assistant" : "user", content: "original " + j
+    }))
+  }));
+  const storage = new Map([["ktk-qwen-mobile-conversations-v1", JSON.stringify({ items, activeId: items[0].id })]]);
+  const longReply = "<script>inert</script>\n" + "unchanged ".repeat(110000);
+  const { elements, calls } = boot(storage, longReply);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(elements.conversations.children.length, 101);
+  assert.equal(elements.chat.children.length, 2000);
+  const input = "  original\n" + "long ".repeat(40000) + "  ";
+  elements.message.value = input;
+  await elements.composer.events.submit({ preventDefault() {} });
+  const sent = JSON.parse(calls.find(x => x.url === "/api/generate").options.body);
+  assert.equal(sent.messages.length, 2001);
+  assert.equal(sent.messages[0].content, "original 0");
+  assert.equal(sent.messages.at(-1).content, input);
+  assert.equal(elements.chat.children.at(-1).children.at(-1).textContent, longReply);
+  const restored = boot(storage);
+  assert.equal(restored.elements.chat.children.length, 2002);
+  assert.equal(restored.elements.chat.children.at(-1).children.at(-1).textContent, longReply);
+  restored.elements["new-chat"].events.click();
+  assert.equal(restored.elements.conversations.children.length, 102);
+  assert.equal(JSON.parse(storage.get("ktk-qwen-mobile-conversations-v1")).items.find(x => x.id === items[0].id).messages.length, 2002);
+});

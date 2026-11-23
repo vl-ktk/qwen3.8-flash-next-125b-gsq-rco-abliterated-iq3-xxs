@@ -32,3 +32,11 @@
 - **Ничего не выкладывали.** Production ALEX остаётся KTK `0.18.64`. Для исходников PR #145 откат = закрыть draft без слияния; рабочий `main` остаётся `eecef8f2...`.
 - Последний записанный Cloudflare MCP Worker v63 `1842f7f0-2d8b-446d-ba65-e59fd4275a06`; предыдущая v62 `441cdf85-9dfa-4778-a7f2-4fa561da507a`. На Cloudflare ничего не выкладывали.
 - Не запускать GPU/службы и не менять live Access, Worker, секреты или Windows без отдельного конкретного разрешения.
+
+## Audit checkpoint 2026-11-23 (not deployed)
+- Fresh GitHub main eecef8f2 and PR #145 bbab9bc2 inspected. Fresh ALEX admin_status: installed 0.18.64, service running; historical acceptance reports CUDA engine 0.1.63, RTX 3090 Ti, ~22550 MiB VRAM / 44.8-45 GiB RAM. These are historical values, not a new benchmark.
+- Removed app quotas: 20 chats, 80 stored messages, 40 submitted messages, 16384 input characters, 80000 context characters, 1M restored answer characters, 128 KiB body cap, 900-second generation abort. Complete messages pass unchanged; no hidden system message added.
+- Real shipped browser-script regression exercises 102 chats, 2002 messages, >1M-character output and whitespace-preserving input. Adapter/controller/transport tests pass in isolation. Synthetic tests are NOT live inference evidence.
+- Full local suite attempted: Windows symlink privilege failures (EPERM). Do not claim full suite success until privileged/CI run is checked.
+- Pinned upstream v0.2.17 docs and server.py inspected: omitted/0/-1 output budget means remaining context; answer_room defaults true and repeat_stop_tokens defaults 256. These engine defaults still need explicit freedom-profile configuration and tests. Current 32768 runtime context is NOT established as hardware maximum.
+- Still outstanding: durable server history, recoverable streaming/manual stop, supported parameter UI, effective template/config audit, context tuning, secure key synchronization and production authorization, actual iPhone acceptance. No production/ACL/secret/GPU changes made.

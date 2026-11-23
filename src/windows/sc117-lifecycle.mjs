@@ -70,12 +70,11 @@ export function createSc117ManualLifecycle({ engine } = {}) {
 
   const generate = async ({ prompt, messages } = {}) => {
     const conversation = messages ?? [{ role: "user", content: prompt }];
-    if (!Array.isArray(conversation) || conversation.length < 1 || conversation.length > 41 ||
+    if (!Array.isArray(conversation) || conversation.length < 1 ||
         conversation.length % 2 === 0 || conversation.some((message, index) =>
           !message || Object.keys(message).sort().join() !== "content,role" ||
           message.role !== (index % 2 === 0 ? "user" : "assistant") ||
-          typeof message.content !== "string" || !message.content.trim() || message.content.length > 16384) ||
-        conversation.reduce((size, message) => size + message.content.length, 0) > 80000) {
+          typeof message.content !== "string" || !message.content.trim())) {
       fail("sc117_lifecycle_prompt_invalid");
     }
     if (state === "unloaded") fail("model_not_loaded");
@@ -181,7 +180,7 @@ export function createSc117StrataEngine({ platform = process.platform, arch = pr
         // Do not cap the combined reasoning + answer at 256 tokens. Strata's
         // documented default answer-room protection retains final response space.
         body: JSON.stringify({ model: PROFILE, messages, stream: false }),
-        redirect: "error", signal: AbortSignal.timeout(900000) });
+        redirect: "error" });
       if (!response.ok) fail("sc117_lifecycle_generation_failed");
       const answer = (await response.json())?.choices?.[0]?.message?.content;
       if (typeof answer !== "string" || !answer.trim()) fail("sc117_lifecycle_generation_empty");
