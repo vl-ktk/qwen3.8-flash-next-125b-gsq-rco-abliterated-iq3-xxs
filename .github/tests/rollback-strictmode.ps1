@@ -70,3 +70,38 @@ try {
 } finally {
     if (Test-Path -LiteralPath $previous) { Remove-Item -LiteralPath $previous -Recurse -Force -ErrorAction Stop }
 }
+
+# Exercise the exact production root-swap function on temporary directories.
+# No real KTK folders, services, ACLs, or model data are touched.
+$moveDefinitions = @($ast.FindAll({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+    $node.Name -eq 'Move-KTKRootToRollback'
+}, $true))
+if ($moveDefinitions.Count -ne 1) { throw 'production_root_swap_retry_missing' }
+. ([scriptblock]::Create($moveDefinitions[0].Extent.Text))
+$swapParent = Join-Path ([IO.Path]::GetTempPath()) ('ktk-root-swap-test-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $swapParent -ErrorAction Stop | Out-Null
+try {
+    $origin = Join-Path $swapParent 'current'
+    $dest = Join-Path $swapParent 'previous'
+    New-Item -ItemType Directory -Path $origin -ErrorAction Stop | Out-Null
+    [IO.File]::WriteAllText((Join-Path $origin 'marker.txt'),'owned-fixture')
+    Move-KTKRootToRollback $origin $dest
+    if ((Test-Path -LiteralPath $origin) -or
+        (Get-Content -LiteralPath (Join-Path $dest 'marker.txt') -Raw) -cne 'owned-fixture') {
+        throw 'root_swap_success_not_verified'
+    }
+    New-Item -ItemType Directory -Path $origin -ErrorAction Stop | Out-Null
+    $denied = $false
+    try { Move-KTKRootToRollback $origin $dest }
+    catch {
+        if ($_.Exception.Message -cne 'ktk_root_swap_destination_exists') { throw }
+        $denied = $true
+    }
+    if (-not $denied -or -not (Test-Path -LiteralPath $origin) -or
+        -not (Test-Path -LiteralPath $dest)) { throw 'existing_rollback_was_not_protected' }
+    Write-Output 'KTK root swap: verified movement + existing rollback refusal PASS'
+} finally {
+    if (Test-Path -LiteralPath $swapParent) { Remove-Item -LiteralPath $swapParent -Recurse -Force -ErrorAction Stop }
+}
