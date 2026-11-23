@@ -29,6 +29,15 @@
 - Проверить запущенные Windows-службы/туннель и Cloudflare VPC read-only перед выкладкой. **Изменение Access-политик/прав, Worker deployment, Windows package/update и GPU-приёмка требуют отдельного согласия владельца.**
 - Провести live QA из Safari: Access sign-in, модель unloaded, явные load/generate/unload, длинный ответ, отказ при неправильном JWT, повторный вход, отсутствие утечки токенов. Пользовательская история сейчас только в localStorage Safari.
 
+## Продолжение: безопасное создание ключа и изолированная конфигурация
+
+- Добавлен **только исходник** `scripts/Provision-KTKMobileKey.ps1`. По умолчанию режим чтения `-CheckOnly`, отсутствие ключа сообщает только `KTK_MOBILE_KEY_ABSENT`; `-Create` создаёт новый ключ исключительно при отдельном явном запуске в исходной интерактивной учётной записи Windows с medium integrity. Предыдущий ключ никогда не перезаписывается; шифрографическая случайность ОС, ACL до записи содержимого, запрет наследования/посторонних разрешающих ACE и проверки после создания. Скрипт **не** передаёт ключ в Cloudflare и **не** выводит ключ в stdout.
+- В Windows CI добавлен синтаксический разбор скрипта через PowerShell 5.1; реальная проверка создания ключа в оригинальном контексте ALEX **не выполнялась**.
+- Добавлен `config/wrangler-mobile.example.json`: **workers_dev:false, preview_urls:false, без VPC, Access-параметров и secret**. Публикация такого шаблона не создаёт доступный мобильный сайт. Тест `src/cloudflare/mobile-config.test.mjs` проверяет его закрытое состояние.
+- В Cloudflare 23 ноября read-only API подтвердил: `ktk-qwen125b-friend-pc` имеет статус **healthy**; в списке Worker `qwen125b-mcp` есть, `qwen125b-mobile` отсутствует; Access-приложение для Qwen отсутствует (в списке только **ATHL Private Prelaunch**). Наличие отдельного мобильного VPC Service не проверено. Ни одной конфигурации не меняли.
+- **Недостающая связка ключей:** безопасно доставить одни и те же 32 байта из ACL-защищённого файла original-user в **новый** Cloudflare Worker secret, без ручного копирования в логи/чат. Должен быть отдельный подтверждённый владельцем provision/rotation workflow с проверкой ACL на ALEX. До решения этой задачи не развертывать.
+- Во всех случаях ключ не должен попадать в Git/issue/CI artefacts, а Worker v63 и KTK 0.18.64 должны оставаться неизменными.
+
 ## Проверки и ограничения
 
 - Исходники PR #145 снабжены unit tests `src/cloudflare/mobile-chat-worker.test.mjs` и `src/windows/mobile-chat-origin.test.mjs`. Mobile UI тест расширен Access-режимом.
