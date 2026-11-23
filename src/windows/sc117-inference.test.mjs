@@ -43,7 +43,7 @@ test("Block D --plan is read-only, loopback, offline and bounded", () => {
   assert.equal(cfg.max_queue, 0);
   assert.equal(cfg.args[cfg.args.indexOf("--resident-budget-gib") + 1], "40");
   assert.equal(cfg.args[cfg.args.indexOf("--vram-reserve-mib") + 1], "2048");
-  assert.equal(cfg.args[cfg.args.indexOf("--max-context") + 1], "8192");
+  assert.equal(cfg.args[cfg.args.indexOf("--max-context") + 1], "32768");
   assert.match(cfg.args[cfg.args.indexOf("--ple-gguf") + 1], /00002-of-00002\.gguf$/);
   assert.equal(cfg.model_name, "ktk-sc117-iq3xxs");
   assert.equal(cfg.args.includes("--mtp"), true);
@@ -236,6 +236,25 @@ test("exact legacy native config migrates only explicitly, preserving rollback a
   await writeFile(path.join(dir, "run-config.pre-native-window.json"), "foreign backup");
   await assert.rejects(saveSc117OwnedConfig(dir, config, { migrateLegacy: true }), /backup_modified/);
   assert.equal(await readFile(target, "utf8"), prior);
+});
+
+test("known 8192-token config safely upgrades to 32768 with an immutable rollback copy", async t => {
+  const f = await fixture(t), ready = await validateSc117InferenceReady(f);
+  const config = sc117ServeConfig(f.modelRoot, 64 * 2 ** 30, ready.expertProfile);
+  const previous = { ...config, args: config.args.map((v, i, args) => args[i - 1] === "--max-context" ? "8192" : v) };
+  const old = JSON.stringify(previous, null, 2) + "\n";
+  const dir = path.join(f.modelRoot, "ktk-runtime");await mkdir(dir);
+  const target = path.join(dir, "run-config.json");await writeFile(target, old);
+  await assert.rejects(saveSc117OwnedConfig(dir, config), /runtime_config_modified/);
+  await saveSc117OwnedConfig(dir, config, { migrateLegacy: true });
+  assert.equal(await readFile(path.join(dir, "run-config.pre-context-upgrade.json"), "utf8"), old);
+  assert.deepEqual(JSON.parse(await readFile(target, "utf8")), config);
+  await writeFile(target, old + " ");
+  await assert.rejects(saveSc117OwnedConfig(dir, config, { migrateLegacy: true }), /runtime_config_modified/);
+  await writeFile(target, old);
+  await writeFile(path.join(dir, "run-config.pre-context-upgrade.json"), "foreign backup");
+  await assert.rejects(saveSc117OwnedConfig(dir, config, { migrateLegacy: true }), /backup_modified/);
+  assert.equal(await readFile(target, "utf8"), old);
 });
 
 test("resident budget uses the verified shipped 48x512 profile and rejects corruption", async t => {
