@@ -274,7 +274,7 @@ test("PowerShell privileged update uses SYSTEM gate and packaged maintenance, ne
   assert.match(unified, /if \(-not \(\$updaterUpgradeOnly -or \$diagnosticOnly\)\) \{ try \{/);
   assert.match(unified, /Upgrade-KTKUpdaterOnce\.ps1'\) -Version \$Version -Schedule/);
   assert.match(unified, /updater-upgrade-registration\.json/);
-  assert.match(unified, /if \(\$Version -in @\('0\.18\.36','0\.18\.38','0\.18\.39','0\.18\.40','0\.18\.42','0\.18\.45','0\.18\.46','0\.18\.47','0\.18\.48','0\.18\.49','0\.18\.50','0\.18\.51','0\.18\.52','0\.18\.53','0\.18\.54','0\.18\.55','0\.18\.56','0\.18\.57','0\.18\.58','0\.18\.59','0\.18\.60','0\.18\.61','0\.18\.62','0\.18\.63','0\.18\.64'\)\) \{ Write-KTKUpgradeRegistration \$upgradeRegistration \}/);
+  assert.match(unified, /if \(\$Version -in @\('0\.18\.36','0\.18\.38','0\.18\.39','0\.18\.40','0\.18\.42','0\.18\.45','0\.18\.46','0\.18\.47','0\.18\.48','0\.18\.49','0\.18\.50','0\.18\.51','0\.18\.52','0\.18\.53','0\.18\.54','0\.18\.55','0\.18\.56','0\.18\.57','0\.18\.58','0\.18\.59','0\.18\.60','0\.18\.61','0\.18\.62','0\.18\.63','0\.18\.64','0\.18\.65'\)\) \{ Write-KTKUpgradeRegistration \$upgradeRegistration \}/);
   // Regression: KTK-only service rotation must create the public release and
   // registration receipt while model installation is deliberately disabled.
   assert.match(unified, /}\s*\$public = \$null\s*\$release = \$null[\s\S]*?if \(\$doLocalAI -or \$rotateUpdater\) \{\s*\$public = Join-Path/);
