@@ -43,7 +43,7 @@ test("Block D --plan is read-only, loopback, offline and bounded", () => {
   assert.equal(cfg.max_queue, 0);
   assert.equal(cfg.args[cfg.args.indexOf("--resident-budget-gib") + 1], "40");
   assert.equal(cfg.args[cfg.args.indexOf("--vram-reserve-mib") + 1], "2048");
-  assert.equal(cfg.args[cfg.args.indexOf("--max-context") + 1], "8192");
+  assert.equal(cfg.args[cfg.args.indexOf("--max-context") + 1], "32768");
   assert.match(cfg.args[cfg.args.indexOf("--ple-gguf") + 1], /00002-of-00002\.gguf$/);
   assert.equal(cfg.model_name, "ktk-sc117-iq3xxs");
   assert.equal(cfg.args.includes("--mtp"), true);
@@ -219,7 +219,8 @@ test("exact legacy native config migrates only explicitly, preserving rollback a
   const f = await fixture(t), dir = path.join(f.modelRoot, "ktk-runtime");
   const config = sc117ServeConfig(f.modelRoot, 64 * 2 ** 30, path.join(f.strataRoot, "terminal", "0.1.63", "data", "expert-profile.bin"));
   const legacy = { ...config, args: config.args.filter((_arg, index, args) =>
-    !["--spec", "--prefill", "--expert-profile"].includes(args[index]) && !["--spec", "--prefill", "--expert-profile"].includes(args[index - 1])) };
+    !["--spec", "--prefill", "--expert-profile"].includes(args[index]) && !["--spec", "--prefill", "--expert-profile"].includes(args[index - 1]))
+    .map((arg, index, args) => args[index - 1] === "--max-context" ? "8192" : arg) };
   delete legacy.drafting;
   const prior = JSON.stringify(legacy, null, 2) + "\n";
   await mkdir(dir);const target = path.join(dir, "run-config.json");await writeFile(target, prior);
@@ -238,6 +239,25 @@ test("exact legacy native config migrates only explicitly, preserving rollback a
   assert.equal(await readFile(target, "utf8"), prior);
 });
 
+test("known 8192-token config safely upgrades to 32768 with an immutable rollback copy", async t => {
+  const f = await fixture(t), ready = await validateSc117InferenceReady(f);
+  const config = sc117ServeConfig(f.modelRoot, 64 * 2 ** 30, ready.expertProfile);
+  const previous = { ...config, args: config.args.map((v, i, args) => args[i - 1] === "--max-context" ? "8192" : v) };
+  const old = JSON.stringify(previous, null, 2) + "\n";
+  const dir = path.join(f.modelRoot, "ktk-runtime");await mkdir(dir);
+  const target = path.join(dir, "run-config.json");await writeFile(target, old);
+  await assert.rejects(saveSc117OwnedConfig(dir, config), /runtime_config_modified/);
+  await saveSc117OwnedConfig(dir, config, { migrateLegacy: true });
+  assert.equal(await readFile(path.join(dir, "run-config.pre-context-upgrade.json"), "utf8"), old);
+  assert.deepEqual(JSON.parse(await readFile(target, "utf8")), config);
+  await writeFile(target, old + " ");
+  await assert.rejects(saveSc117OwnedConfig(dir, config, { migrateLegacy: true }), /runtime_config_modified/);
+  await writeFile(target, old);
+  await writeFile(path.join(dir, "run-config.pre-context-upgrade.json"), "foreign backup");
+  await assert.rejects(saveSc117OwnedConfig(dir, config, { migrateLegacy: true }), /backup_modified/);
+  assert.equal(await readFile(target, "utf8"), old);
+});
+
 test("resident budget uses the verified shipped 48x512 profile and rejects corruption", async t => {
   const f = await fixture(t);const ready = await validateSc117InferenceReady(f);
   assert.equal(ready.expertProfile, path.join(f.strataRoot, "terminal", "0.1.63", "data", "expert-profile.bin"));
@@ -251,7 +271,8 @@ test("resident budget uses the verified shipped 48x512 profile and rejects corru
 test(".55 config adds only the pinned profile with its own rollback backup", async t => {
   const f = await fixture(t);const ready = await validateSc117InferenceReady(f);
   const config = sc117ServeConfig(f.modelRoot, 64 * 2 ** 30, ready.expertProfile);
-  const previous = { ...config, args: config.args.filter((_arg, index, args) => args[index] !== "--expert-profile" && args[index - 1] !== "--expert-profile") };
+  const previous = { ...config, args: config.args.filter((_arg, index, args) => args[index] !== "--expert-profile" && args[index - 1] !== "--expert-profile")
+    .map((arg, index, args) => args[index - 1] === "--max-context" ? "8192" : arg) };
   const old = JSON.stringify(previous, null, 2) + "\n";
   const dir = path.join(f.modelRoot, "ktk-runtime");await mkdir(dir);
   await writeFile(path.join(dir, "run-config.json"), old);

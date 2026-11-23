@@ -17,7 +17,7 @@ export const chatHtml = `<!doctype html>
     <div id="error" role="alert"></div>
     <form>
       <label for="message">Сообщение</label>
-      <div class="compose"><textarea id="message" rows="3" maxlength="4096" required disabled></textarea><button id="send" type="submit" disabled>Отправить</button></div>
+      <div class="compose"><textarea id="message" rows="3" maxlength="16384" required disabled></textarea><button id="send" type="submit" disabled>Отправить</button></div>
     </form>
   </main>
 </body>
@@ -129,8 +129,8 @@ document.querySelector("form").addEventListener("submit", async event => {
   message.disabled = true;
   error.textContent = "";
   const user = { role: "user", content: text };
-  const keep = messages.slice(-8);
-  while (keep.reduce((size, item) => size + item.content.length, text.length) > 7000) keep.splice(0, 2);
+  const keep = messages.slice(-40);
+  while (keep.reduce((size, item) => size + item.content.length, text.length) > 80000) keep.splice(0, 2);
   try {
     const reply = await api("generate", "POST", { messages: [...keep, user] });
     messages.splice(0, messages.length, ...keep, user, { role: "assistant", content: reply.text });
