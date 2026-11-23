@@ -1,0 +1,42 @@
+# Qwen 125B — отдельный защищённый доступ с iPhone (этап 2)
+
+## Проверенная исходная точка
+
+- GitHub `main=eecef8f2c1c4f47db359acde4afbcd71ad3cf1e1` после слияния PR #144.
+- ALEX: установлен KTK 0.18.64, MCP ready. В Cloudflare работает **старый MCP Worker v63**, не мобильная панель. Источник состояния: `HANDOFF.md` и read-only admin_status 2026-11-23 19:18 UTC.
+- В PR #144 добавлен интерфейс iPhone, **но только локальный**. 127.0.0.1:18766 + per-run Bearer в URL-фрагменте локального браузера.
+- Страница на iPhone пока не опубликована, реальный Safari не проверен.
+
+## Защищённый транспорт (PR #145, исходный код; ещё не выкладывать)
+
+`src/cloudflare/mobile-chat-worker.mjs` — **отдельный** Cloudflare Worker, не `qwen125b-mcp`:
+
+1. Без `QWEN_MOBILE_TEAM_DOMAIN`, `QWEN_MOBILE_AUD`, `QWEN_MOBILE_OWNER_EMAIL`, `QWEN_MOBILE_SHARED_KEY` и VPC binding `QWEN_MOBILE_ORIGIN` возвращает 503.
+2. Валидирует Access JWT из `Cf-Access-Jwt-Assertion`: RS256/JWKS по **фиксированному** team domain, issuer, audience, email владельца, iat/nbf/exp; отсутствие/ошибка JWT → 401. Access-политика также должна быть включена на самом Worker.
+3. Допускает только пять статических маршрутов, `GET /api/status`, `POST /api/load|unload|generate`. Проверяет Origin для POST и не допускает внешний Origin. Не пропускает клиентские cookie, JWT, bearer или произвольные заголовки к Windows.
+4. До VPC origin подписывает путь, метод, SHA256 тела, timestamp и одноразовый nonce **отдельным** HMAC-SHA256. Запрос ограничен 131072 байтами, без публичного проксирования других портов.
+
+`src/windows/mobile-chat-origin.mjs` — только **непривилегированный процесс исходного пользователя Windows**. Слушает `127.0.0.1:18767`, проверяет отдельную HMAC-подпись и anti-replay; передаёт разрешённые команды существующему объекту `lifecycle`. **Не включает модель при старте** и не зависит от MCP 8765 / Updater 18765. Подключения браузера напрямую без HMAC отвергает.
+
+`src/windows/local-chat-ui.mjs`: флаг `meta[name=qwen-remote-mode]`, который добавляет исключительно Edge Worker после Access-проверки. В Access-режиме клиент пользуется только same-origin API, без локального bearer. В обычном локальном режиме прежний bearer обязателен.
+
+## Критически недостающая интеграция
+
+- Создать пользовательский запуск `startMobileChatOrigin` **в оригинальной пользовательской сессии ALEX**, из проверенного установленного пакета и с реальным `createSc117ManualLifecycle`. Не внедрять его в LocalService или системный автозапуск, не делать GPU autoload. Нужны безопасные остановка/перезапуск и ротация ключа.
+- Настроить **новый**, отдельный Workers VPC Service только на 127.0.0.1:18767 и привязать к отдельному Worker. Не менять существующий VPC Service MCP 8765.
+- Создать и проверить Access-приложение для нового Worker с allowlist владельца; отдельно обеспечить `workers.dev` prod URL (собственная DNS-зона необязательна). Защитить **все** маршруты/preview, выключить открытые previews.
+- 32-байтный ключ генерировать при разрешённой настройке, хранить как Worker secret и отдельно защищённым от других пользователей файлом в original-user Windows. Не печатать, не сохранять в Git, не переиспользовать MCP gateway key.
+- Проверить запущенные Windows-службы/туннель и Cloudflare VPC read-only перед выкладкой. **Изменение Access-политик/прав, Worker deployment, Windows package/update и GPU-приёмка требуют отдельного согласия владельца.**
+- Провести live QA из Safari: Access sign-in, модель unloaded, явные load/generate/unload, длинный ответ, отказ при неправильном JWT, повторный вход, отсутствие утечки токенов. Пользовательская история сейчас только в localStorage Safari.
+
+## Проверки и ограничения
+
+- Исходники PR #145 снабжены unit tests `src/cloudflare/mobile-chat-worker.test.mjs` и `src/windows/mobile-chat-origin.test.mjs`. Mobile UI тест расширен Access-режимом.
+- GitHub CI должен подтвердить Windows/Edge. Даже успешный CI **не подтверждает подключение iPhone к ALEX**.
+- Никакой API-key, JWT или личный email не находится в Git. Все значения конфигурации указаны только именами.
+- Мобильная панель не установлена и не опубликована. Не менять живой MCP Worker v63 или установленный KTK 0.18.64 через этот PR.
+- Источники документации Cloudflare: https://developers.cloudflare.com/workers/configuration/cloudflare-access/ , https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/ и https://developers.cloudflare.com/workers-vpc/configuration/vpc-services/ .
+
+## Откат
+
+Для PR #145 достаточно закрыть ветку: `main` остаётся `eecef8f2...` пока нет слияния. Текущий живой ALEX: установленная KTK 0.18.64; прежняя Windows 0.18.61 (автоснижение версии не тестировалось). MCP Worker v63 `1842f7f0-2d8b-446d-ba65-e59fd4275a06`, для отката Worker v62 `441cdf85-9dfa-4778-a7f2-4fa561da507a`. Боевое применение новых компонентов из этого документа отсутствует.
