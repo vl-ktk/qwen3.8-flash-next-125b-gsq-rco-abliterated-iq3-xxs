@@ -70,7 +70,7 @@ jobs:
       - name: Remote updater and native SYSTEM PATH regression (offline)
         run: node --test src/windows/remote-update.test.mjs src/windows/local-ai-remote.test.mjs scripts/Run-KTKUserUpdate.test.mjs scripts/Run-KTKLocalAIJob.test.mjs src/windows/pc-maintenance.test.mjs src/windows/pc-updater-staging.test.mjs src/windows/pc-maintenance.integration.test.mjs
       - name: Manual local chat against a simulated Strata engine
-        run: node --test src/windows/sc117-lifecycle.test.mjs src/windows/local-chat.test.mjs src/windows/local-chat-mobile.test.mjs
+        run: node --test src/windows/sc117-lifecycle.test.mjs src/windows/local-chat.test.mjs src/windows/local-chat-mobile.test.mjs src/windows/mobile-chat-origin.test.mjs
       - name: Native Windows diagnostic tests with strict read-only contracts
         run: node --test src/windows/pc-diagnostics.test.mjs
       - name: Parse all nine embedded Windows 11 diagnostic scripts as PowerShell 5.1 (no execution)
