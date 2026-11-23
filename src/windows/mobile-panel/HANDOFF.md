@@ -1,3 +1,17 @@
+# HANDOFF — 23.11.2026, защищённый iPhone-транспорт, PR #145
+
+**Последняя подтверждённая рабочая основа:** GitHub main `eecef8f2c1c4f47db359acde4afbcd71ad3cf1e1`, PR #144 merged 2026-11-23 19:13:30Z. Windows CI PR #144 6/6 SUCCESS и Edge SUCCESS. ALEX KTK 0.18.64 MCP ready (read-only admin_status в 19:18:39Z). Модель и установленные службы не менялись, статус загрузки GPU сейчас достоверно неизвестен по `model_status`; никакая новая CUDA-попытка не запускалась.
+
+**Текущая исходная ветка:** `gpt/qwen-mobile-secure-transport`, draft PR #145 (НЕ сливать, пока не завершена интеграция). Отдельная, не трогающая MCP 8765 или LocalService реализация: `src/cloudflare/mobile-chat-worker.mjs` проверяет Access JWT RS256/JWKS, issuer/AUD/email/expiry и подписывает фиксированные разрешённые запросы HMAC; `src/windows/mobile-chat-origin.mjs` отвечает только на `127.0.0.1:18767` и проверяет HMAC/time/nonce с защитой от повтора, работает с ручным lifecycle и не стартует GPU. `src/windows/local-chat-ui.mjs` умеет явно маркированный Access-клиент без раскрытия локального bearer. Тесты: `src/cloudflare/mobile-chat-worker.test.mjs`, `src/windows/mobile-chat-origin.test.mjs`, обновлён `src/windows/local-chat-mobile.test.mjs`; Windows workflow включает новые тесты. Также см. `docs/MOBILE_ACCESS_INTEGRATION.md`.
+
+**Проверки:** GitHub Edge OAuth checks и Windows проверяли ранние коммиты PR #145; перед слиянием получить и проверить CI на АКТУАЛЬНОМ head, а не старые зелёные результаты. Реальные браузер iPhone, Windows mobile origin, Cloudflare Access и VPC ещё не проверены.
+
+**Следующий этап:** реализовать безопасный запуск mobile origin в проверенном неэскалированном original-user процессе без автозапуска модели; продумать ACL, подпись команд и ротацию separate HMAC key. Затем отдельный Cloudflare Worker + Access policy owner-only для workers.dev и отдельный VPC Service только 127.0.0.1:18767. Исходный v63 MCP Worker и 0.18.64 KTK не менять без разрешения. Готовить изоляцию и тесты в PR; изменения рабочих прав Access, Cloudflare deployment, Windows install/update и GPU запуск требуют отдельного согласия владельца.
+
+**История, риск, откат:** история чатов сейчас только в localStorage Safari, без синхронизации. JWT revocation требует Access enforcement, одна лишь подпись не даёт мгновенного отзыва. PR #145 source-only: можно закрыть без изменения установленной системы. Текущий Cloudflare MCP Worker v63 `1842f7f0-2d8b-446d-ba65-e59fd4275a06`, откат Worker v62 `441cdf85-9dfa-4778-a7f2-4fa561da507a`; ALEX .64, предыдущая .61 без проверенного автоматического downgrade.
+
+---
+
 # HANDOFF — мобильная панель Qwen 125B
 
 **Задача:** отдельная панель в браузере iPhone для обычной переписки с Qwen на ALEX, с чатами, историей и кнопками загрузки/выгрузки. На ПК нужен лишь вычислительный процесс, **не отдельный чат**.
