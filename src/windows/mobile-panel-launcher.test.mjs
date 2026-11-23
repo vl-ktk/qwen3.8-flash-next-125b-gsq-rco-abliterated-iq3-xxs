@@ -99,7 +99,7 @@ test("owner-only ACL verifier is read-only, fail-closed and never exposes key", 
         assert.match(args[3], /AreAccessRulesProtected/);
         assert.match(args[3], /Get-Acl/);
         assert.ok(!args.join(" ").includes(SECRET), "must not put key in command line");
-        return { stdout: "KTK_MOBILE_ACL_OK\\r\\n" };
+        return { stdout: "KTK_MOBILE_ACL_OK\r\n" };
       }
     });
     assert.equal(good, true);
