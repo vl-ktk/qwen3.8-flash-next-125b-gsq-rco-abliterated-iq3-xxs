@@ -5,7 +5,7 @@ import { chatScript } from "./local-chat-ui.mjs";
 
 // Exercise the shipped browser script, not a duplicate state implementation.
 // No network, filesystem writes, real model, GPU or Windows services.
-function boot(storage = new Map(), replyText = "<script>alert(1)</script>") {
+function boot(storage = new Map(), replyText = "<script>alert(1)</script>", remote = false) {
   class Element {
     constructor(name = "") {
       this.name = name;
@@ -58,9 +58,10 @@ function boot(storage = new Map(), replyText = "<script>alert(1)</script>") {
   runInNewContext(chatScript, {
     document: {
       getElementById: id => elements[id],
+      querySelector: selector => remote && selector === "meta[name=qwen-remote-mode]" ? { content: "access" } : null,
       createElement: tag => new Element(tag)
     },
-    location: { hash: "#" + "a".repeat(43), pathname: "/" },
+    location: { hash: remote ? "" : "#" + "a".repeat(43), pathname: "/" },
     history: { replaceState() {} },
     crypto: { randomUUID: () => "12345678-1234-1234-1234-" + String(++count).padStart(12, "0") },
     localStorage, sessionStorage, fetch,
@@ -120,4 +121,17 @@ test("phone panel exposes model controls only on explicit action and never autol
   assert.equal(calls.filter(x => x.url === "/api/load").length, 1);
   elements["close-settings"].events.click();
   assert.equal(elements.settings.open, false);
+});
+
+test("remote Access client uses same-origin API without a local bearer token", async () => {
+  const { elements, calls, sessions } = boot(new Map(), "Qwen", true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(elements.message.disabled, false);
+  assert.equal(sessions.size, 0);
+  elements.message.value = "Привет";
+  await elements.composer.events.submit({ preventDefault() {} });
+  const generate = calls.find(call => call.url === "/api/generate");
+  assert.ok(generate);
+  assert.equal(generate.options.headers.Authorization, undefined);
+  assert.equal(JSON.parse(generate.options.body).messages[0].content, "Привет");
 });
