@@ -140,7 +140,10 @@ test("offline mocked lifecycle: prepare config, start, own, health, inference, e
   assert.equal(requests[0].url, "http://127.0.0.1:18764/health");
   assert.equal(requests[1].url, "http://127.0.0.1:18764/v1/chat/completions");
   assert.equal(requests[1].opts.method, "POST");
-  assert.equal(JSON.parse(requests[1].opts.body).max_tokens, 24);
+  const probe = JSON.parse(requests[1].opts.body);
+  assert.equal(probe.max_tokens, 128);
+  assert.equal(probe.reasoning_effort, "none");
+  assert.deepEqual(probe.chat_template_kwargs, { enable_thinking: false });
   const started = mock.calls.find(x => x.words.slice(0, 2).join(" ") === "runtime start");
   assert.equal(started.words.includes("--wait"), true);
   const stop = mock.calls.at(-1);
@@ -149,6 +152,17 @@ test("offline mocked lifecycle: prepare config, start, own, health, inference, e
   assert.equal(cfg.host, "127.0.0.1");
   assert.equal(cfg.offline, true);
   assert.equal(cfg.args.includes("--native"), true);
+});
+
+test("200 with reasoning-only content is not a successful answer and stops the exact instance", async t => {
+  const f = await fixture(t), mock = runtimeMock();
+  const fetchImpl = async url => new Response(JSON.stringify(url.endsWith("/health")
+    ? { loaded: true }
+    : { choices: [{ finish_reason: "length", message: { content: "", reasoning_content: "partial reasoning" } }] }),
+    { status: 200 });
+  await assert.rejects(testSc117Inference({ ...f, approved: true, platform: "win32", arch: "x64",
+    memoryBytes: 64 * 2 ** 30, ...mock, fetchImpl }), /sc117_runtime_inference_empty/);
+  assert.equal(mock.calls.at(-1).words[1], "stop");
 });
 
 test("failed generation still stops the exact owned instance", async t => {

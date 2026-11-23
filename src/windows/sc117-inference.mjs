@@ -241,7 +241,7 @@ export async function testSc117Inference({ approved = false, platform = process.
     if (!health.ok || (await health.json())?.loaded !== true) fail("sc117_runtime_health_failed");
     const response = await fetchImpl(`${origin}/v1/chat/completions`, {
       method: "POST", headers: { ...headers, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: PROFILE, messages: [{ role: "user", content: "Ответь одним словом: готово" }], max_tokens: 24, stream: false }),
+      body: JSON.stringify({ model: PROFILE, messages: [{ role: "user", content: "Ответь одним словом: готово" }], max_tokens: 128, reasoning_effort: "none", chat_template_kwargs: { enable_thinking: false }, stream: false }),
       signal: AbortSignal.timeout(180000),
     });
     if (!response.ok) fail("sc117_runtime_inference_failed");
