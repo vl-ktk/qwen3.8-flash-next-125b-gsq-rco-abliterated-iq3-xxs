@@ -50,8 +50,26 @@ test("loopback owner chat loads, answers with context, drains, and reloads only 
   const client = await fetch(origin + "/chat.js");
   const script = await client.text();
   assert.doesNotThrow(() => new Script(script));
-  assert.match(script, /messages\.slice\(-40\)/);
-  assert.ok(script.includes("while (keep.reduce((size, item) => size + item.content.length, text.length) > 80000)"));
+  assert.match(script, /target\.messages\.slice\(-40\)/);
+  assert.ok(script.includes("while (keep.length && keep.reduce((size, item) => size + item.content.length, text.length) > 80000)"));
+  assert.ok(script.includes("target.messages.push(user, { role: \"assistant\", content: reply.text });"));
+  assert.match(script, /localStorage\.setItem\(storageKey/);
+  assert.match(script, /sessionStorage\.setItem\("ktk-chat-session", token\)/);
+  assert.doesNotMatch(script, /localStorage\.setItem\([^\n]*token/);
+  assert.match(script, /bubble\.textContent = content/);
+  assert.match(html, /id="conversations"/);
+  assert.match(html, /id="settings"/);
+  assert.match(html, /name="viewport"/);
+  const manifestResponse = await fetch(origin + "/manifest.webmanifest");
+  assert.equal(manifestResponse.status, 200);
+  assert.match(manifestResponse.headers.get("content-type"), /application\/manifest\+json/);
+  assert.deepEqual(JSON.parse(await manifestResponse.text()).display, "standalone");
+  const iconResponse = await fetch(origin + "/icon.svg");
+  assert.equal(iconResponse.status, 200);
+  assert.match(iconResponse.headers.get("content-type"), /image\/svg\+xml/);
+  assert.match(await iconResponse.text(), /<svg/);
+  assert.match(page.headers.get("content-security-policy"), /manifest-src 'self'/);
+  assert.match(page.headers.get("content-security-policy"), /img-src 'self'/);
 
   assert.equal(await state(), "unloaded");
   assert.equal((await request("status", { headers: { authorization: "" } })).status, 403);
