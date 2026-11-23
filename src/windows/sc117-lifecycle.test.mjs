@@ -15,6 +15,24 @@ function mockEngine({ verifyFails = false, stopFails = false } = {}) {
   return { calls, engine };
 }
 
+test("real Strata adapter does not truncate thinking or final answers at 256 tokens", async () => {
+  const calls = [];
+  const engine = createSc117StrataEngine({ fetchImpl: async (url, options) => {
+    calls.push({ url, options });
+    return { ok: true, json: async () => url.endsWith("/v1/status") ? {} :
+      { choices: [{ message: { content: "42" } }] } };
+  } });
+  const result = await engine.generate({ context: { env: { STRATA_API_KEY: "test" } } }, "", [{ role: "user", content: "19+23?" }]);
+  assert.equal(result.text, "42");
+  const request = calls.find(c => c.url.endsWith("/v1/chat/completions"));
+  assert.ok(request);
+  const body = JSON.parse(request.options.body);
+  assert.equal(body.model, "ktk-sc117-iq3xxs");
+  assert.ok(!Object.hasOwn(body, "max_tokens"), "the pinned model/server owns the output budget");
+  assert.deepEqual(body.messages, [{ role: "user", content: "19+23?" }]);
+  assert.equal(request.options.signal.aborted, false);
+});
+
 test("manual controller is unloaded and has no background start on status or request", async () => {
   const { engine, calls } = mockEngine(), control = createSc117ManualLifecycle({ engine });
   assert.deepEqual(control.status(), { state: "unloaded", model_loaded: false, active_requests: 0 });
