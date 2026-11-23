@@ -38,7 +38,7 @@ test("mobile transport in candidate remains offline, non-autostart and without p
   assert.match(packaging, /scripts\/Provision-KTKMobileKey\.ps1/);
   const source = await read("scripts/Provision-KTKMobileKey.ps1");
   assert.match(source, /-not \$Create/);
-  assert.doesNotMatch(source, /(?i:Start-Service|Register-ScheduledTask|wrangler deploy)/);
+  assert.doesNotMatch(source, /Start-Service|Register-ScheduledTask|wrangler deploy/i);
   const config = JSON.parse(await read("config/wrangler-mobile.example.json"));
   assert.equal(config.workers_dev, false);
   assert.equal(config.preview_urls, false);
