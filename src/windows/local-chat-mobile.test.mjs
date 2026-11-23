@@ -32,11 +32,12 @@ function boot(storage = new Map(), replyText = "<script>alert(1)</script>", remo
   const ids = ["status", "status-dot", "error", "chat", "composer", "message",
     "send", "load", "unload", "settings", "drawer", "scrim", "conversations",
     "active-title", "model-state", "open-drawer", "close-drawer",
-    "new-chat", "settings-button", "close-settings"];
+    "new-chat", "settings-button", "close-settings", "search", "stop", "parameters", "metrics"];
   const elements = Object.fromEntries(ids.map(id => [id, new Element(id)]));
   elements.drawer.hidden = true; elements.scrim.hidden = true;
   const sessions = new Map();
   const calls = [];
+  let remoteHistory = { revision: 0, items: [], activeId: "" }, remoteJob = null;
   let count = 0;
   const localStorage = {
     getItem: key => storage.get(key) ?? null,
@@ -48,6 +49,19 @@ function boot(storage = new Map(), replyText = "<script>alert(1)</script>", remo
   };
   const fetch = async (url, options = {}) => {
     calls.push({ url, options });
+    if (remote && url === "/api/history") {
+      if (options.method === "POST") remoteHistory = { ...JSON.parse(options.body), revision: remoteHistory.revision + 1 };
+      return { ok: true, json: async () => JSON.parse(JSON.stringify(remoteHistory)) };
+    }
+    if (remote && url === "/api/generation") {
+      if (options.method === "POST") {
+        const value = JSON.parse(options.body);
+        remoteJob = { id: "job-1", conversationId: value.conversationId, state: "completed", text: replyText };
+        remoteHistory.items.find(x => x.id === value.conversationId).messages.push({ role: "assistant", content: replyText });
+        remoteHistory.revision++;
+      }
+      return { ok: true, json: async () => ({ generation: remoteJob }) };
+    }
     return {
       ok: true, status: 200,
       json: async () => url === "/api/status" ? { state: "loaded", can_unload: true }
@@ -130,10 +144,11 @@ test("remote Access client uses same-origin API without a local bearer token", a
   assert.equal(sessions.size, 0, "Access mode must not persist URL fragment bearer");
   elements.message.value = "Привет";
   await elements.composer.events.submit({ preventDefault() {} });
-  const generate = calls.find(call => call.url === "/api/generate");
+  const generate = calls.find(call => call.url === "/api/generation" && call.options.method === "POST");
   assert.ok(generate);
   assert.equal(generate.options.headers.Authorization, undefined);
-  assert.equal(JSON.parse(generate.options.body).messages[0].content, "Привет");
+  const saved = calls.filter(call => call.url === "/api/history" && call.options.method === "POST").at(-1);
+  assert.equal(JSON.parse(saved.options.body).items[0].messages[0].content, "Привет");
 });
 
 test("complete history survives restore, new chats and long answers without shell quotas", async () => {

@@ -110,7 +110,7 @@ export async function launchMobilePanel({
   const sharedKey = await readMobileKey(localAppData, { inspect, read });
   const lifecycle = createSc117ManualLifecycle({ engine: engine() });
   // The engine does not start until an authenticated, explicit /api/load request.
-  const panel = await startOrigin({ lifecycle, sharedKey, port: 18767 });
+  const panel = await startOrigin({ lifecycle, sharedKey, port: 18767, storeFile: path.win32.join(localAppData, "KTK", "LocalAI", "mobile-history.sqlite") });
   return { panel, lifecycle };
 }
 

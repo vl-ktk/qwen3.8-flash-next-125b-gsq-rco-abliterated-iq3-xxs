@@ -3,6 +3,31 @@ import assert from "node:assert/strict";
 import { createSc117ManualLifecycle, createSc117StrataEngine } from "./sc117-lifecycle.mjs";
 
 const owned = { ownerId: "a".repeat(32), instanceId: "b".repeat(32) };
+test("Strata SSE preserves split Unicode, parameters, reasoning and exact final text", async () => {
+  const expected = "  Ответ 🙂\n<script>literal</script>  ";
+  const wire = new TextEncoder().encode('data: ' + JSON.stringify({ choices: [{ delta: { reasoning_content: "мысль" } }] }) + '\n\n' +
+    'data: ' + JSON.stringify({ choices: [{ delta: { content: expected } }] }) + '\n\n' +
+    'data: ' + JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }], usage: { completion_tokens: 7 } }) + '\n\ndata: [DONE]\n\n');
+  let sent;
+  const engine = createSc117StrataEngine({ fetchImpl: async (url, options) => {
+    if (url.endsWith("/v1/status")) return new Response("{}");
+    sent = JSON.parse(options.body);
+    return new Response(new ReadableStream({ start(controller) {
+      for (let i = 0; i < wire.length; i++) controller.enqueue(wire.slice(i, i + 1));
+      controller.close();
+    } }));
+  } });
+  const deltas = [], parameters = { temperature: 0.8, top_p: 0.93, top_k: 64, min_p: 0.02, repeat_penalty: 1.1, seed: 42, max_tokens: -1 };
+  const messages = [{ role: "user", content: "  original  " }];
+  const result = await engine.generate({ context: { env: { STRATA_API_KEY: "secret" } } }, "", messages,
+    { parameters, onDelta: delta => deltas.push(delta) });
+  assert.deepEqual(sent, { model: "ktk-sc117-iq3xxs", messages, ...parameters, stream: true });
+  assert.equal(result.text, expected);
+  assert.equal(deltas.map(x => x.text).join(""), expected);
+  assert.equal(result.reasoning, "мысль");
+  assert.equal(result.finish_reason, "stop");
+  assert.equal(result.usage.completion_tokens, 7);
+});
 function mockEngine({ verifyFails = false, stopFails = false } = {}) {
   const calls = [];
   const engine = {

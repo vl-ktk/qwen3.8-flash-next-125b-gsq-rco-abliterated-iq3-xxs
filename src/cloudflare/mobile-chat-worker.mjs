@@ -7,7 +7,7 @@ const TYPES = Object.freeze({
   "/manifest.webmanifest": "application/manifest+json; charset=utf-8",
   "/icon.svg": "image/svg+xml; charset=utf-8",
 });
-const API = new Set(["/api/status", "/api/load", "/api/unload", "/api/generate"]);
+const API = new Set(["/api/status", "/api/load", "/api/unload", "/api/generate", "/api/history", "/api/generation", "/api/stop"]);
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; manifest-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 const encoder = new TextEncoder();
 const JWKS_CACHE_MS = 300000;
@@ -102,8 +102,8 @@ export async function handleMobileRequest(request, env, fetchKeys = fetch) {
   if (url.protocol !== "https:" || url.search || (url.pathname !== "/" && !API.has(url.pathname) && !Object.hasOwn(TYPES, url.pathname))) {
     return makeResponse(404, "not_found");
   }
-  const isPost = request.method === "POST" && ["/api/load", "/api/unload", "/api/generate"].includes(url.pathname);
-  const isGet = request.method === "GET" && (url.pathname === "/" || Object.hasOwn(TYPES, url.pathname) || url.pathname === "/api/status");
+  const isPost = request.method === "POST" && ["/api/load", "/api/unload", "/api/generate", "/api/history", "/api/generation", "/api/stop"].includes(url.pathname);
+  const isGet = request.method === "GET" && (url.pathname === "/" || Object.hasOwn(TYPES, url.pathname) || ["/api/status", "/api/history", "/api/generation"].includes(url.pathname));
   if (!isPost && !isGet) return makeResponse(405, "method_not_allowed");
   if (request.headers.has("origin") && request.headers.get("origin") !== url.origin) return makeResponse(403, "origin_denied");
   if (isPost && request.headers.get("origin") !== url.origin) return makeResponse(403, "origin_denied");
@@ -112,7 +112,7 @@ export async function handleMobileRequest(request, env, fetchKeys = fetch) {
   }
   let body = "";
   if (isPost) {
-    if (url.pathname === "/api/generate" && request.headers.get("content-type") !== "application/json") {
+    if (["/api/generate", "/api/history", "/api/generation"].includes(url.pathname) && request.headers.get("content-type") !== "application/json") {
       return makeResponse(415, "invalid_content_type");
     }
     const sizeHeader = request.headers.get("content-length");
@@ -134,7 +134,7 @@ export async function handleMobileRequest(request, env, fetchKeys = fetch) {
       const all = new Uint8Array(size);
       let at = 0;
       for (const chunk of chunks) { all.set(chunk, at); at += chunk.byteLength; }
-      if (url.pathname !== "/api/generate" && size) return makeResponse(400, "unexpected_body");
+      if (!["/api/generate", "/api/history", "/api/generation"].includes(url.pathname) && size) return makeResponse(400, "unexpected_body");
       body = new TextDecoder("utf-8", { fatal: true }).decode(all);
     } catch { return makeResponse(400, "invalid_body"); }
   }

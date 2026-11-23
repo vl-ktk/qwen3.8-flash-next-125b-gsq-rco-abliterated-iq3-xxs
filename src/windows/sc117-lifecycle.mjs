@@ -68,20 +68,20 @@ export function createSc117ManualLifecycle({ engine } = {}) {
     }
   };
 
-  const generate = async ({ prompt, messages } = {}) => {
+  const generate = async ({ prompt, messages, parameters = {}, onDelta, signal } = {}) => {
     const conversation = messages ?? [{ role: "user", content: prompt }];
     if (!Array.isArray(conversation) || conversation.length < 1 ||
-        conversation.length % 2 === 0 || conversation.some((message, index) =>
+        conversation.some(message =>
           !message || Object.keys(message).sort().join() !== "content,role" ||
-          message.role !== (index % 2 === 0 ? "user" : "assistant") ||
-          typeof message.content !== "string" || !message.content.trim())) {
+          !["user", "assistant", "system"].includes(message.role) ||
+          typeof message.content !== "string")) {
       fail("sc117_lifecycle_prompt_invalid");
     }
     if (state === "unloaded") fail("model_not_loaded");
     if (state !== "loaded") fail("sc117_lifecycle_generation_unavailable");
     state = "busy";
     active = 1;
-    try { return await engine.generate(handle, conversation.at(-1).content, conversation); }
+    try { return await engine.generate(handle, conversation.at(-1).content, conversation, { parameters, onDelta, signal }); }
     finally {
       active = 0;
       if (state === "draining") { const wake = wakeDrain; wakeDrain = null; wake?.(); }
@@ -174,15 +174,58 @@ export function createSc117StrataEngine({ platform = process.platform, arch = pr
       const response = await fetchImpl(`${ORIGIN}/health`, { headers: { Authorization: `Bearer ${handle.context.env.STRATA_API_KEY}` }, redirect: "error", signal: AbortSignal.timeout(15000) });
       if (!response.ok || (await response.json())?.loaded !== true) fail("sc117_lifecycle_health_unconfirmed");
     },
-    async generate(handle, _prompt, messages) {
+    async generate(handle, _prompt, messages, { parameters = {}, onDelta, signal } = {}) {
+      // Only inference values cross this boundary; URLs, paths and commands never do.
+      const supported = new Set(["temperature", "top_p", "top_k", "min_p", "repeat_penalty",
+        "presence_penalty", "frequency_penalty", "penalty_last_n", "seed", "max_tokens"]);
+      if (!parameters || typeof parameters !== "object" || Array.isArray(parameters) ||
+          Object.entries(parameters).some(([key, value]) => !supported.has(key) ||
+            typeof value !== "number" || !Number.isFinite(value))) fail("sc117_lifecycle_parameters_invalid");
       const response = await fetchImpl(`${ORIGIN}/v1/chat/completions`, { method: "POST",
         headers: { Authorization: `Bearer ${handle.context.env.STRATA_API_KEY}`, "Content-Type": "application/json" },
         // Do not cap the combined reasoning + answer at 256 tokens. Strata's
         // documented default answer-room protection retains final response space.
-        body: JSON.stringify({ model: PROFILE, messages, stream: false }),
-        redirect: "error" });
+        body: JSON.stringify({ model: PROFILE, messages, ...parameters, stream: Boolean(onDelta) }),
+        redirect: "error", ...(signal ? { signal } : {}) });
       if (!response.ok) fail("sc117_lifecycle_generation_failed");
-      const answer = (await response.json())?.choices?.[0]?.message?.content;
+      let answer, reasoning = "", finishReason, usage;
+      if (onDelta) {
+        answer = "";
+        const decoder = new TextDecoder();
+        let pending = "", complete = false;
+        const event = async line => {
+          if (!line.startsWith("data:")) return;
+          const data = line.slice(5).trim();
+          if (data === "[DONE]") { complete = true; return; }
+          const value = JSON.parse(data);
+          if (value.error) fail("sc117_lifecycle_generation_failed");
+          const choice = value.choices?.[0];
+          const text = choice?.delta?.content ?? "";
+          const thought = choice?.delta?.reasoning_content ?? "";
+          if (typeof text !== "string" || typeof thought !== "string") fail("sc117_lifecycle_stream_invalid");
+          answer += text; reasoning += thought;
+          if (text || thought) await onDelta({ text, reasoning: thought });
+          if (choice?.finish_reason) finishReason = choice.finish_reason;
+          if (value.usage) usage = value.usage;
+        };
+        for await (const chunk of response.body) {
+          pending += decoder.decode(chunk, { stream: true });
+          let at;
+          while ((at = pending.indexOf("\n")) >= 0) {
+            await event(pending.slice(0, at).replace(/\r$/, ""));
+            pending = pending.slice(at + 1);
+          }
+        }
+        pending += decoder.decode();
+        if (pending) await event(pending);
+        if (!complete && !finishReason) fail("sc117_lifecycle_stream_interrupted");
+      } else {
+        const value = await response.json();
+        answer = value?.choices?.[0]?.message?.content;
+        reasoning = value?.choices?.[0]?.message?.reasoning_content ?? "";
+        finishReason = value?.choices?.[0]?.finish_reason;
+        usage = value?.usage;
+      }
       if (typeof answer !== "string" || !answer.trim()) fail("sc117_lifecycle_generation_empty");
       let observation;
       try {
@@ -197,7 +240,9 @@ export function createSc117StrataEngine({ platform = process.platform, arch = pr
             ram_used_gib: finite(info.machine?.ram?.used_gib) };
         }
       } catch { /* Missing telemetry does not invalidate an actual answer. */ }
-      return { text: answer, ...(observation ? { runtime_observation: observation } : {}) };
+      return { text: answer, ...(reasoning ? { reasoning } : {}),
+        ...(finishReason ? { finish_reason: finishReason } : {}), ...(usage ? { usage } : {}),
+        ...(observation ? { runtime_observation: observation } : {}) };
     },
     async stop(handle) {
       // The upstream runtime checks both identifiers; an unrelated process

@@ -16,7 +16,7 @@ const SOURCE_FILES = Object.freeze([
   "src/windows/sc117-model.mjs", "src/windows/sc117-model.lock.json",
   "src/windows/sc117-inference.mjs", "src/windows/sc117-lifecycle.mjs",
   "src/windows/local-chat.mjs", "src/windows/local-chat-ui.mjs",
-  "src/windows/mobile-chat-origin.mjs", "src/windows/mobile-panel/launcher.mjs",
+  "src/windows/mobile-chat-origin.mjs", "src/windows/mobile-chat-store.mjs", "src/windows/mobile-panel/launcher.mjs",
   "src/windows/local-ai-setup.mjs",
   "src/windows/local-ai-remote.mjs",
   "src/windows/local-ai-acceptance-remote.mjs", "src/windows/sc117-acceptance.mjs",
