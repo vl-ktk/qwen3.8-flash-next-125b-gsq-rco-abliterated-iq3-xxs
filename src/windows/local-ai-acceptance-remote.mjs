@@ -476,6 +476,7 @@ export async function queueKtkAcceptanceJob(job, { dataRoot, invokeCommand = inv
 export async function inspectKtkAcceptanceTask({ invokeCommand = invoke } = {}) {
   let inspectorPhase = "powershell_execution";
   const script = `$ErrorActionPreference='Stop';
+    $WarningPreference='SilentlyContinue';
     ${runtimeEvidencePowerShell}
     $inspectStage='scheduler_lookup';
     try {
@@ -519,17 +520,31 @@ export async function inspectKtkAcceptanceTask({ invokeCommand = invoke } = {}) 
       if ($out.report.attempt -cne $job.attempt -or ($job.action -ceq 'runtime_diagnostics' -and $out.report.action -cne $job.action)) { $out.report=$null };
     };
     $inspectStage='serialize';
-    $out|ConvertTo-Json -Depth 6 -Compress
+    $safeJson=$out|ConvertTo-Json -Depth 12 -Compress -WarningAction SilentlyContinue;
+    [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$safeJson))
     } catch {
       # Never return PowerShell exception text, file paths, credentials or report content.
-      @{ task_trusted=$false;task_state='unknown';inspect_failure=$inspectStage }|ConvertTo-Json -Compress
+      $safeJson=@{ task_trusted=$false;task_state='unknown';inspect_failure=$inspectStage }|ConvertTo-Json -Depth 4 -Compress -WarningAction SilentlyContinue;
+      [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$safeJson))
     }`;
   const sys = process.env.SystemRoot ?? "C:\\Windows";
   try {
     const result = await invokeCommand(path.win32.join(sys, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
       ["-NoProfile", "-NonInteractive", "-Command", script], { shell: false, windowsHide: true, timeout: 20000, maxBuffer: 32768 });
     inspectorPhase = "response_decode";
-    const raw = JSON.parse(result.stdout.replace(/^\uFEFF/, "").trim());
+    const stdout = String(result.stdout ?? "").replace(/^\uFEFF/, "").trim();
+    if (!stdout || stdout.length > 32768) fail("acceptance_probe_output_untrusted");
+    // The real Windows probe emits canonical UTF-8 JSON as ASCII base64 so Cyrillic
+    // model replies and Windows console codepages cannot corrupt JSON syntax.
+    // Plain JSON stays supported for bounded local test doubles only.
+    let jsonText = stdout;
+    if (!stdout.startsWith("{")) {
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(stdout)) fail("acceptance_probe_output_untrusted");
+      const encoded = Buffer.from(stdout, "base64");
+      if (encoded.toString("base64") !== stdout || encoded.length > 24576) fail("acceptance_probe_output_untrusted");
+      jsonText = encoded.toString("utf8");
+    }
+    const raw = JSON.parse(jsonText);
     inspectorPhase = "contract_validation";
     if (raw?.task_trusted === false) {
       const stages = new Set(["scheduler_lookup", "task_identity", "scheduler_info", "report_metadata", "report_parse", "job_receipt", "serialize"]);
