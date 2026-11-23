@@ -51,7 +51,7 @@ test("loopback owner chat loads, answers with context, drains, and reloads only 
   const script = await client.text();
   assert.doesNotThrow(() => new Script(script));
   assert.match(script, /messages\.slice\(-40\)/);
-  assert.match(script, /size\s*=>\s*size\s*\+\s*item\.content\.length, text\.length\) > 80000/);
+  assert.ok(script.includes("while (keep.reduce((size, item) => size + item.content.length, text.length) > 80000)"));
 
   assert.equal(await state(), "unloaded");
   assert.equal((await request("status", { headers: { authorization: "" } })).status, 403);
