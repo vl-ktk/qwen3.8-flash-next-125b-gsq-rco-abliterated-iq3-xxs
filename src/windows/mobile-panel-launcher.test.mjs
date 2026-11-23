@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { launchMobilePanel, readMobileKey, validateMobileUser } from "./mobile-panel/launcher.mjs";
+import { launchMobilePanel, readMobileKey, validateMobileUser, verifyMobileKeyAcl } from "./mobile-panel/launcher.mjs";
 
 const LOCAL = "C:\\Users\\Alex\\AppData\\Local";
 const MEDIUM = "INTERACTIVE,S-1-5-4; Mandatory Label\\Medium Mandatory Level,S-1-16-8192";
@@ -30,7 +30,7 @@ test("original-user launcher starts only a listener and never starts model", asy
   };
   const result = await launchMobilePanel({
     platform: "win32", arch: "x64", localAppData: LOCAL,
-    groups: async () => MEDIUM, inspect, read, engine,
+    groups: async () => MEDIUM, inspect, read, acl: async () => true, engine,
     startOrigin: async options => {
       captured = options;
       return { url: "http://127.0.0.1:18767", close: async () => true };
@@ -83,4 +83,49 @@ test("key file path is fixed and symlinks/invalid data are rejected", async () =
       ? { ...await inspect(p), size: 200 } : inspect(p),
     read
   }), /mobile_runner_key_untrusted/);
+});
+
+test("owner-only ACL verifier is read-only, fail-closed and never exposes key", async () => {
+  const previous = process.env.LOCALAPPDATA;
+  process.env.LOCALAPPDATA = LOCAL;
+  try {
+    let calls = 0;
+    const good = await verifyMobileKeyAcl(LOCAL, {
+      systemRoot: "C:\\Windows",
+      run: async (exe, args) => {
+        calls++;
+        assert.match(exe, /powershell\.exe$/i);
+        assert.deepEqual(args.slice(0, 3), ["-NoProfile", "-NonInteractive", "-Command"]);
+        assert.match(args[3], /AreAccessRulesProtected/);
+        assert.match(args[3], /Get-Acl/);
+        assert.ok(!args.join(" ").includes(SECRET), "must not put key in command line");
+        return { stdout: "KTK_MOBILE_ACL_OK\\r\\n" };
+      }
+    });
+    assert.equal(good, true);
+    assert.equal(calls, 1);
+    await assert.rejects(verifyMobileKeyAcl(LOCAL, {
+      systemRoot: "C:\\Windows", run: async () => ({ stdout: "ACL_DENIED" })
+    }), /mobile_runner_acl_unverified/);
+    await assert.rejects(verifyMobileKeyAcl(LOCAL, {
+      systemRoot: "C:\\Windows", run: async () => { throw Error("access denied"); }
+    }), /mobile_runner_acl_unverified/);
+    await assert.rejects(verifyMobileKeyAcl("C:\\Users\\SomeoneElse\\AppData\\Local", {
+      systemRoot: "C:\\Windows", run: async () => ({ stdout: "KTK_MOBILE_ACL_OK" })
+    }), /mobile_runner_acl_environment_untrusted/);
+  } finally {
+    if (previous === undefined) delete process.env.LOCALAPPDATA;
+    else process.env.LOCALAPPDATA = previous;
+  }
+});
+
+test("launcher refuses to create lifecycle if mobile key ACL is not verified", async () => {
+  let created = 0;
+  await assert.rejects(launchMobilePanel({
+    platform: "win32", arch: "x64", localAppData: LOCAL, groups: async () => MEDIUM,
+    inspect, read, engine: () => { created++; return {}; },
+    acl: async () => { throw Error("ACL check failed"); },
+    startOrigin: async () => { throw Error("should never listen"); }
+  }), /ACL check failed/);
+  assert.equal(created, 0);
 });
