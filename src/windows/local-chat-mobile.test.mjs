@@ -76,8 +76,7 @@ function boot(storage = new Map(), replyText = "<script>alert(1)</script>") {
 test("mobile history and chat messages work with real browser script, no HTML execution", async () => {
   const app = boot();
   const { elements, calls, storage, sessions } = app;
-  await Promise.resolve();
-  await Promise.resolve();
+  await new Promise(resolve => setImmediate(resolve));
   const firstChat = elements.conversations.children[0];
   assert.ok(firstChat);
   assert.equal(elements["active-title"].textContent, "Новый чат");
@@ -113,8 +112,7 @@ test("mobile history and chat messages work with real browser script, no HTML ex
 
 test("phone panel exposes model controls only on explicit action and never autoloads", async () => {
   const { elements, calls } = boot();
-  await Promise.resolve();
-  await Promise.resolve();
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls.filter(x => x.url === "/api/load").length, 0);
   elements["settings-button"].events.click();
   assert.equal(elements.settings.open, true);
