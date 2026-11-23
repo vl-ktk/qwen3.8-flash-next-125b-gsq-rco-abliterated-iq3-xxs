@@ -26,7 +26,7 @@ const codeChallenge = createHash("sha256").update(verifier).digest("base64url");
 const gatewayKey = randomBytes(32).toString("base64url");
 const tunnelToken = randomBytes(64).toString("base64url");
 
-async function fixture(t, { configured = true, gatewayConfigured = true, tunnelConfigured = false, state = true, upstream, originBackend, ownerPassword = password, persistPath, paired = true, attestation = "valid", deviceIdentity, deviceIdOverride, releaseCatalog } = {}) {
+async function fixture(t, { configured = true, gatewayConfigured = true, tunnelConfigured = false, state = true, upstream, originBackend, ownerPassword = password, persistPath, paired = true, attestation = "valid", deviceIdentity, deviceIdOverride, releaseCatalog, releaseCatalogShards = {} } = {}) {
   const calls = [];
   const identity = deviceIdentity ?? await generateDeviceIdentity();
   const deviceId = deviceIdOverride ?? randomBytes(24).toString("base64url");
@@ -37,7 +37,7 @@ async function fixture(t, { configured = true, gatewayConfigured = true, tunnelC
     compatibilityDate: "2026-11-17", compatibilityFlags: ["global_fetch_strictly_public"], log: new Log(LogLevel.ERROR),
     outboundService: () => { throw Error("External network forbidden in tests"); },
     durableObjects: state ? { QWEN_OAUTH_STATE: { className: "TestOAuthState", useSQLite: true } } : {},
-    bindings: configured ? { QWEN_OAUTH_OWNER_PASSWORD: ownerPassword, QWEN_OAUTH_GENERATION: "1", ...(gatewayConfigured ? { QWEN_MCP_GATEWAY_KEY: gatewayKey } : {}), ...(tunnelConfigured ? { QWEN_TUNNEL_TOKEN: tunnelToken } : {}), ...(releaseCatalog ? { QWEN_UPDATE_RELEASES_JSON: JSON.stringify(releaseCatalog) } : {}) } : {},
+    bindings: configured ? { QWEN_OAUTH_OWNER_PASSWORD: ownerPassword, QWEN_OAUTH_GENERATION: "1", ...(gatewayConfigured ? { QWEN_MCP_GATEWAY_KEY: gatewayKey } : {}), ...(tunnelConfigured ? { QWEN_TUNNEL_TOKEN: tunnelToken } : {}), ...(releaseCatalog ? { QWEN_UPDATE_RELEASES_JSON: JSON.stringify(releaseCatalog) } : {}), ...Object.fromEntries(Object.entries(releaseCatalogShards).map(([key, value]) => [key, JSON.stringify(value)])) } : {},
     serviceBindings: { QWEN_MCP_ORIGIN: async request => {
       if (originBackend) return originBackend(request);
       if (new URL(request.url).pathname === "/device/attest") {
@@ -187,6 +187,23 @@ test("KTK update requires dedicated OAuth scope and gateway-owned release metada
   const retry = await f.mcp(owner.access_token, "tools/call", { name: "update_resume", arguments: {} });
   assert.equal(retry.status, 200);
   assert.equal(JSON.parse(f.calls[1].body).params.name, "update_resume");
+});
+
+test("release catalog shards preserve old versions and reject conflicting approvals", async t => {
+  const old = { url: "https://github.com/vl-ktk/repo/releases/download/old/update.zip", sha256: "a".repeat(64) };
+  const next = { url: "https://github.com/vl-ktk/repo/releases/download/new/update.zip", sha256: "b".repeat(64) };
+  const f = await fixture(t, { releaseCatalog: { "0.18.64": old },
+    releaseCatalogShards: { QWEN_UPDATE_RELEASES_JSON_2: { "0.18.65": next } } });
+  const owner = await f.login({ scope: "qwen:read qwen:update" });
+  for (const [version, metadata] of [["0.18.64", old], ["0.18.65", next]]) {
+    assert.equal((await f.mcp(owner.access_token, "tools/call", { name: "update_apply", arguments: { version } })).status, 200);
+    assert.deepEqual(JSON.parse(f.calls.at(-1).body).params.arguments, { version, ...metadata });
+  }
+  const bad = await fixture(t, { releaseCatalog: { "0.18.65": old },
+    releaseCatalogShards: { QWEN_UPDATE_RELEASES_JSON_2: { "0.18.65": next } } });
+  const token = await bad.login({ scope: "qwen:read qwen:update" });
+  assert.equal((await bad.mcp(token.access_token, "tools/call", { name: "update_apply", arguments: { version: "0.18.65" } })).status, 409);
+  assert.equal(bad.calls.length, 0);
 });
 
 test("privileged PC maintenance requires its own OAuth scope, never merely read or update rights", async t => {
