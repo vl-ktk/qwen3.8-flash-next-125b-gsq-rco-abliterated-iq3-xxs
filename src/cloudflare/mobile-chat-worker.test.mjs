@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createHmac, createHash, generateKeyPairSync, sign } from "node:crypto";
+import { handleMobileRequest } from "./mobile-chat-worker.mjs";
+
+const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const jwk = { ...publicKey.export({ format: "jwk" }), kid: "test-key-1", alg: "RS256" };
+const b64 = value => Buffer.from(typeof value === "string" ? value : JSON.stringify(value)).toString("base64url");
+const domain = "https://ktk-test.cloudflareaccess.com", audience = "ktkmobiletestapplicationaud123456";
+const secret = Buffer.alloc(32, 19).toString("base64url");
+function token(overrides = {}) {
+  const now = Math.floor(Date.now() / 1000);
+  const payload = { iss: domain, aud: [audience], email: "owner@example.test",
+    iat: now, exp: now + 600, ...overrides };
+  const base = b64({ alg: "RS256", typ: "JWT", kid: "test-key-1" }) + "." + b64(payload);
+  return base + "." + sign("RSA-SHA256", Buffer.from(base), privateKey).toString("base64url");
+}
+const keys = async url => {
+  assert.equal(url, domain + "/cdn-cgi/access/certs");
+  return { ok: true, json: async () => ({ keys: [jwk] }) };
+};
+function setup() {
+  const forwarded = [];
+  const env = {
+    QWEN_MOBILE_TEAM_DOMAIN: domain, QWEN_MOBILE_AUD: audience,
+    QWEN_MOBILE_OWNER_EMAIL: "owner@example.test", QWEN_MOBILE_SHARED_KEY: secret,
+    QWEN_MOBILE_ORIGIN: {
+      fetch: async request => {
+        const body = await request.text();
+        forwarded.push({ request, body });
+        const headers = request.headers;
+        assert.equal(headers.get("authorization"), null);
+        assert.equal(headers.get("cf-access-jwt-assertion"), null);
+        const digest = createHash("sha256").update(body).digest("base64url");
+        const data = ["QWEN-MOBILE-V1", headers.get("x-qwen-mobile-time"),
+          headers.get("x-qwen-mobile-nonce"), request.method, new URL(request.url).pathname, digest].join("\n");
+        const actual = createHmac("sha256", Buffer.from(secret, "base64url")).update(data).digest("base64url");
+        assert.equal(headers.get("x-qwen-mobile-signature"), actual);
+        return new Response(new URL(request.url).pathname === "/" ?
+          "<!doctype html><html><head><title>Qwen</title></head><body>OK</body></html>" :
+          JSON.stringify({ state: "loaded", can_unload: true }), { status: 200 });
+      }
+    }
+  };
+  const request = (pathname, { method = "GET", assertion = token(), origin = undefined, body = undefined,
+    contentType = undefined } = {}) => new Request("https://qwen-mobile.example" + pathname, {
+    method, headers: { "cf-access-jwt-assertion": assertion,
+      ...(origin === undefined ? {} : { origin }),
+      ...(contentType ? { "content-type": contentType } : {}) }, body
+  });
+  return { env, forwarded, request };
+}
+test("mobile gateway checks verified Access identity and injects no browser bearer", async () => {
+  const { env, forwarded, request } = setup();
+  const page = await handleMobileRequest(request("/"), env, keys);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /meta name="qwen-remote-mode" content="access"/);
+  assert.match(page.headers.get("content-security-policy"), /frame-ancestors 'none'/);
+  const status = await handleMobileRequest(request("/api/status"), env, keys);
+  assert.equal(status.status, 200);
+  assert.equal(forwarded.length, 2);
+  assert.equal(new URL(forwarded[0].request.url).hostname, "127.0.0.1");
+  assert.equal(new URL(forwarded[0].request.url).port, "18767");
+  const data = JSON.stringify({ messages: [{ role: "user", content: "Привет" }] });
+  const generate = await handleMobileRequest(request("/api/generate", {
+    method: "POST", origin: "https://qwen-mobile.example", body: data, contentType: "application/json"
+  }), env, keys);
+  assert.equal(generate.status, 200);
+  assert.equal(forwarded.length, 3);
+  assert.equal(forwarded[2].body, data);
+});
+test("gateway fails closed without Access JWT, wrong email/audience/signature or CSRF", async () => {
+  const { env, forwarded, request } = setup();
+  for (const assertion of [null, token({ email: "intruder@example.test" }), token({ aud: "wrong-aud" }),
+    token({ iss: "https://evil.cloudflareaccess.com" }),
+    token({ exp: 1 }), token().slice(0, -5) + "AAAAA"]) {
+    assert.equal((await handleMobileRequest(request("/api/status", { assertion }), env, keys)).status, 401);
+  }
+  assert.equal((await handleMobileRequest(request("/api/load", { method: "POST",
+    origin: "https://another.example" }), env, keys)).status, 403);
+  assert.equal((await handleMobileRequest(request("/api/load", { method: "POST" }), env, keys)).status, 403);
+  assert.equal((await handleMobileRequest(request("/api/load", { method: "GET" }), env, keys)).status, 405);
+  assert.equal((await handleMobileRequest(request("/api/generate", { method: "POST",
+    origin: "https://qwen-mobile.example", body: "{}", contentType: "text/plain" }), env, keys)).status, 415);
+  assert.equal((await handleMobileRequest(request("/api/status?debug=1"), env, keys)).status, 404);
+  assert.equal(forwarded.length, 0);
+});
+test("gateway denies unprovisioned origin/key instead of allowing public fallback", async () => {
+  const { env, request } = setup();
+  delete env.QWEN_MOBILE_SHARED_KEY;
+  assert.equal((await handleMobileRequest(request("/"), env, keys)).status, 503);
+  env.QWEN_MOBILE_SHARED_KEY = secret;
+  delete env.QWEN_MOBILE_ORIGIN;
+  assert.equal((await handleMobileRequest(request("/"), env, keys)).status, 503);
+});
