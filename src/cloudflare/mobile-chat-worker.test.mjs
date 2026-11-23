@@ -93,3 +93,21 @@ test("gateway denies unprovisioned origin/key instead of allowing public fallbac
   delete env.QWEN_MOBILE_ORIGIN;
   assert.equal((await handleMobileRequest(request("/"), env, keys)).status, 503);
 });
+
+test("Access certificates are cached for repeated authenticated status polls", async () => {
+  const { env, request } = setup();
+  const alternate = "https://ktk-cache-test.cloudflareaccess.com";
+  env.QWEN_MOBILE_TEAM_DOMAIN = alternate;
+  let certFetches = 0;
+  const fetchCerts = async url => {
+    certFetches++;
+    assert.equal(url, alternate + "/cdn-cgi/access/certs");
+    return { ok: true, json: async () => ({ keys: [jwk] }) };
+  };
+  const assertion = token({ iss: alternate });
+  for (let i = 0; i < 3; i++) {
+    const response = await handleMobileRequest(request("/api/status", { assertion }), env, fetchCerts);
+    assert.equal(response.status, 200);
+  }
+  assert.equal(certFetches, 1, "polling should reuse a fresh issuer-pinned JWKS");
+});
