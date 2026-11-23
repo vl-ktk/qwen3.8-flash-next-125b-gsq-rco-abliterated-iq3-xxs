@@ -47,7 +47,7 @@ test("bounded acceptance reports require both real-answer cycles and stopped CUD
     manual_cycles: [1, 2].map(cycle => ({ cycle, response: "answer", runtime_state: "stopped" })) };
   let script;
   const inspect = report => inspectKtkAcceptanceTask({ invokeCommand: async (_exe, args) => {
-    script = args.at(-1);return { stdout: JSON.stringify({ ...ready, report }) };
+    script = Buffer.from(args.at(-1), "base64").toString("utf16le");return { stdout: JSON.stringify({ ...ready, report }) };
   } });
   const good = await inspect(report);
   assert.equal(good.inference_verified, true);
@@ -60,7 +60,7 @@ test("bounded acceptance reports require both real-answer cycles and stopped CUD
   assert.match(script, /KTKQwenCUDAAcceptance/);
   assert.match(script, /\$inspectStage='report_metadata'/);
   assert.match(script, /\$inspectStage='job_receipt'/);
-  assert.match(script, /\$runtimeDiag=Read-KTKRuntimeEvidence/);
+  assert.doesNotMatch(script, /Read-KTKRuntimeEvidence|Strata.*runtime.*log/);
   assert.match(script, /\$item\.Length -gt 16384/);
   assert.match(script, /KTK\\Updater\\public\\cuda-acceptance-job\.json/);
   assert.doesNotMatch(script, /\b(?:Start-ScheduledTask|Stop-Process|Start-Process|Remove-Item|Set-Item)\b/i);
@@ -101,7 +101,8 @@ test("Windows acceptance inspector PowerShell command syntax and read-only task 
   t.after(() => rm(dir, { recursive: true, force: true }));
   let script;
   await inspectKtkAcceptanceTask({ invokeCommand: async (_exe, args) => {
-    script = args.at(-1);
+    assert.equal(args.at(-2), "-EncodedCommand");
+    script = Buffer.from(args.at(-1), "base64").toString("utf16le");
     return { stdout: JSON.stringify(ready) };
   } });
   const file = path.join(dir, "inspect.ps1");
