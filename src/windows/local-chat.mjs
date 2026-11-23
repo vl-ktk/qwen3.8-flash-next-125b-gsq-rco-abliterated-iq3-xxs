@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { chatHtml, chatScript, chatStyle } from "./local-chat-ui.mjs";
 
 const LOOPBACK = "127.0.0.1";
-const MAX_BODY = 49_152;
+const MAX_BODY = 131_072;
 const OWNER = Object.freeze({ ownerApproved: true });
 
 function send(response, status, value, type = "application/json; charset=utf-8") {
