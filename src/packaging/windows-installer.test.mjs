@@ -92,7 +92,9 @@ test("step17 maintenance requires local confirmation, exact service ownership an
   assert.match(script, /Get-FileHash -LiteralPath \$inputFile/);
   assert.match(script, /update_requires_newer_version/);
   assert.match(script, /repair_requires_same_version/);
-  assert.match(script, /\[IO\.Directory\]::Move\(\$root, \$previous\)/);
+  assert.match(script, /Move-KTKRootToRollback \$root \$previous/);
+  assert.match(script, /\[IO\.Directory\]::Move\(\$Source, \$Destination\)/);
+  assert.match(script, /ktk_root_swap_destination_exists/);
   assert.match(script, /\[IO\.Directory\]::Move\(\$previous, \$root\)/);
   assert.match(script, /Set-ManualStopped/);
   assert.match(script, /emergency\.lock/);
