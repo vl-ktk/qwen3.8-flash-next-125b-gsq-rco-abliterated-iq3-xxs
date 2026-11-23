@@ -19,7 +19,7 @@ export function sc117InferencePlan() {
   return {
     status: "planned_no_changes", model: "SC117 IQ3_XXS", runtime: "Strata 0.2.17",
     endpoint: `http://127.0.0.1:${PORT}`, concurrency: { parallel: 1, max_queue: 0 },
-    gpu_reserve_mib: 2048, context_tokens: 8192,
+    gpu_reserve_mib: 2048, context_tokens: 32768,
     memory: "min(40 GiB, floor(physical_ram_gib) - 24 GiB); minimum 8 GiB",
     workflow: ["require_completed_ktk_strata_and_sc117", "create_owned_profile_if_absent", "start_owned_local_runtime", "verify_ownership_health_and_generation", "stop_exact_owned_instance"],
     permissions: "interactive_windows_user_and_explicit_local_installer_approval_only",
@@ -32,7 +32,7 @@ export function sc117ResourceBudget(totalMemoryBytes) {
   const totalGiB = Math.floor(totalMemoryBytes / 2 ** 30);
   const residentGiB = Math.min(40, totalGiB - 24);
   if (residentGiB < 8) fail("sc117_ram_insufficient_for_conservative_profile");
-  return { total_gib: totalGiB, resident_gib: residentGiB, vram_reserve_mib: 2048, context_tokens: 8192 };
+  return { total_gib: totalGiB, resident_gib: residentGiB, vram_reserve_mib: 2048, context_tokens: 32768 };
 }
 
 // Runtime understands component:strata-engine and selects the locally verified
@@ -155,12 +155,20 @@ async function saveOwnedConfig(dir, config, { migrateLegacy = false } = {}) {
       // Only our exact pre-.55 or .55-.57 template may be migrated, and only after the
       // caller observed stopped and verified the profile's source path.
       const without = (args, names) => args.filter((_arg, index) => !names.includes(args[index]) && !names.includes(args[index - 1]));
-      const previous = { ...config, args: without(config.args, ["--expert-profile"]) };
+      // .61 and earlier had an overly small 8192-token context. Migrate only
+      // the exact known previous templates after verifying the runtime stopped.
+      // Never alter a user-modified profile or overwrite a different backup.
+      const oldContext = { ...config, args: config.args.map((value, index, args) =>
+        args[index - 1] === "--max-context" ? "8192" : value) };
+      const contextMatch = actual === JSON.stringify(oldContext, null, 2) + "\n";
+      const previous = { ...oldContext, args: without(oldContext.args, ["--expert-profile"]) };
       const legacy = { ...previous, args: without(previous.args, ["--spec", "--prefill"]) };
       delete legacy.drafting;
       const previousMatch = actual === JSON.stringify(previous, null, 2) + "\n";
-      if (!migrateLegacy || (!previousMatch && actual !== JSON.stringify(legacy, null, 2) + "\n")) fail("sc117_runtime_config_modified");
-      const backup = path.join(dir, previousMatch ? "run-config.pre-expert-profile.json" : "run-config.pre-native-window.json");
+      const legacyMatch = actual === JSON.stringify(legacy, null, 2) + "\n";
+      if (!migrateLegacy || (!contextMatch && !previousMatch && !legacyMatch)) fail("sc117_runtime_config_modified");
+      const backup = path.join(dir, contextMatch ? "run-config.pre-context-upgrade.json" :
+        previousMatch ? "run-config.pre-expert-profile.json" : "run-config.pre-native-window.json");
       try { await writeFile(backup, actual, { flag: "wx", mode: 0o600 }); }
       catch (error) {
         if (error?.code !== "EEXIST") fail("sc117_runtime_config_backup_failed");
