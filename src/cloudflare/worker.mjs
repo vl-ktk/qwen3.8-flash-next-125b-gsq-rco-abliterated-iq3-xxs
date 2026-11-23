@@ -31,11 +31,20 @@ const DIGEST = /^[a-f0-9]{64}$/;
 // assistant cannot pick a URL or hash in a tool call. No catalog = no updates.
 export function approvedRelease(env, version) {
   if (typeof version !== "string" || !VERSION.test(version)) return null;
-  if (typeof env?.QWEN_UPDATE_RELEASES_JSON !== "string" || env.QWEN_UPDATE_RELEASES_JSON.length > 16384) return null;
-  let catalog;
-  try { catalog = JSON.parse(env.QWEN_UPDATE_RELEASES_JSON); } catch { return null; }
-  if (!catalog || Array.isArray(catalog) || typeof catalog !== "object") return null;
-  const entry = Object.hasOwn(catalog, version) ? catalog[version] : null;
+  // Cloudflare caps each text binding at 5 KiB. Additional independently
+  // verified shards preserve every historical release without enlarging one
+  // binding or removing rollback entries. This is not an inference quota.
+  let entry = null;
+  for (const name of Object.keys(env ?? {}).filter(name => /^QWEN_UPDATE_RELEASES_JSON(?:_[1-9]\d*)?$/.test(name))) {
+    if (typeof env[name] !== "string" || env[name].length > 16384) return null;
+    let catalog;
+    try { catalog = JSON.parse(env[name]); } catch { return null; }
+    if (!catalog || Array.isArray(catalog) || typeof catalog !== "object") return null;
+    if (!Object.hasOwn(catalog, version)) continue;
+    const candidate = catalog[version];
+    if (entry && JSON.stringify(entry) !== JSON.stringify(candidate)) return null;
+    entry = candidate;
+  }
   if (!entry || Array.isArray(entry) || Object.keys(entry).sort().join() !== "sha256,url") return null;
   if (typeof entry.sha256 !== "string" || !DIGEST.test(entry.sha256) || typeof entry.url !== "string" || entry.url.length > 2048) return null;
   let url;
