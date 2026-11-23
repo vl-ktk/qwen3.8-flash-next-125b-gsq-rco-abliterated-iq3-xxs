@@ -13,19 +13,17 @@
 - `src/cloudflare/mobile-chat-worker.mjs`: deny-by-default Access JWT+JWKS, привязка email/AUD/issuer, фиксированные маршруты, подпись HMAC для VPC origin. **Не развернут**.
 - `src/windows/mobile-chat-origin.mjs`: отдельный защищённый сервер `127.0.0.1:18767`, HMAC+anti-replay, без автоматической загрузки модели.
 - `src/windows/mobile-panel/launcher.mjs`: оригинальный интерактивный Windows medium-integrity user, проверка DACL, строгий путь ключа. `scripts/Provision-KTKMobileKey.ps1`: read-only по умолчанию; `-Create` только вручную, ACL до записи, без вывода секрета.
-- Мобильный код добавлен в **тестовый** ZIP Windows: `runtime/mobile-chat-origin.mjs`, `runtime/mobile-panel/launcher.mjs`, `Provision-KTKMobileKey.ps1`. Тесты ожидают 77 файлов ZIP, 75 записей MANIFEST. Путь импорта launcher сохранён. Содержимое архива хешируется, никакого ключа в нём нет.
+- Мобильные исходники включены в отдельный **тестовый кандидат KTK `0.18.65`**: `runtime/mobile-chat-origin.mjs`, `runtime/mobile-panel/launcher.mjs`, `Provision-KTKMobileKey.ps1`, `Start-KTKMobileChat.cmd` (исключительно ручной запуск). Тесты ожидают 78 файлов ZIP / 76 записей MANIFEST и SHA-256 каждого файла. Не содержит секретов, не создаёт службу, не запускает GPU.
 - `config/wrangler-mobile.example.json` закрыт по умолчанию: `workers_dev:false`, `preview_urls:false`, без VPC и секретов. **Не развернут**.
 
 ## Проверено
-- Code HEAD `5e32a0094541c974148141f23643c055b2f93f87`:
-  - Windows CI `45255440962`: **6/6 SUCCESS**; включая собранный ZIP, offline импорт вложенного launcher и парсинг PowerShell.
-  - Edge CI `45255440972`: **SUCCESS**.
-- Более поздние коммиты документации/HANDOFF требуют собственной проверки актуального HEAD.
+- `0.18.65` и обновлённые строгие gate-списки для updater/recovery/installer зарегистрированы только в GitHub PR #145. Отдельный тест `src/packaging/mobile-candidate-version.test.mjs` проверяет номер и изоляцию запуска.
+- Ранее Edge CI для исполняемого HEAD `cec1a5b90f2273873cb0028d4ff0ebbe30663a26`: **SUCCESS** (run `45257688017`); Windows run `45257687750` при записи документа ещё не был подтверждён. Обязательно проверить оба CI на фактическом последнем HEAD PR перед любым следующим этапом. Следующие документационные коммиты не равны новой прошедшей проверке.
 - Read-only ALEX MCP 23.11.2026 20:02 UTC: KTK `0.18.64`, служба running, MCP ready. Состояние загрузки GPU не подтверждено.
 - Cloudflare до работ: старый MCP Worker v63, Qwen Tunnel healthy; отдельные Qwen mobile Worker и Access app не создавались.
 
 ## Что осталось
-1. Перед разрешённой установкой оформить **новую версию** пакета выше `0.18.64` и полноценный безопасный original-user mobile startup; тестовый ZIP с полем версии `0.18.64` нельзя выдавать за новую боевую версию.
+1. Новый **неустановленный** тестовый кандидат `0.18.65` уже сформирован из исходника. Осталось оформить безопасный способ размещения этого кода под original-user на ALEX, отдельную проверку ключа и предоставления полномочий только после конкретного разрешения. `0.18.65` **не** установлен, сервер iPhone не запущен.
 2. Проверить создание и права ключа на настоящем ALEX; обеспечить секретный канал установки того же ключа в **отдельный** Cloudflare Worker с ротацией и отзывом. Не писать секреты в Git, CI, чат или логи.
 3. Создать только после отдельного согласия владельца Access owner-only + новый VPC Service для порта `18767` + отдельный Worker, не меняя MCP `8765`.
 4. Реальный Safari iPhone end-to-end: авторизация, создание чата, явные load/generate/unload, история, длинный ответ, отказ без Access. GPU-приёмка отдельно согласуется.
