@@ -98,12 +98,35 @@ export async function handleMobileRequest(request, env, fetchKeys = fetch) {
   }
   let body = "";
   if (isPost) {
-    if (url.pathname === "/api/generate") {
-      if (request.headers.get("content-type") !== "application/json") return makeResponse(415, "invalid_content_type");
-      const bytes = new Uint8Array(await request.arrayBuffer());
-      if (bytes.length > MAX_BODY) return makeResponse(413, "message_too_large");
-      body = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    } else if (Number(request.headers.get("content-length") || 0) > 0) return makeResponse(400, "unexpected_body");
+    if (url.pathname === "/api/generate" && request.headers.get("content-type") !== "application/json") {
+      return makeResponse(415, "invalid_content_type");
+    }
+    const sizeHeader = request.headers.get("content-length");
+    if (sizeHeader !== null && (!/^\d+$/.test(sizeHeader) || Number(sizeHeader) > MAX_BODY)) {
+      return makeResponse(413, "message_too_large");
+    }
+    try {
+      const reader = request.body?.getReader();
+      const chunks = [];
+      let size = 0;
+      if (reader) {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          size += value.byteLength;
+          if (size > MAX_BODY) {
+            await reader.cancel();
+            return makeResponse(413, "message_too_large");
+          }
+          chunks.push(value);
+        }
+      }
+      const all = new Uint8Array(size);
+      let at = 0;
+      for (const chunk of chunks) { all.set(chunk, at); at += chunk.byteLength; }
+      if (url.pathname !== "/api/generate" && size) return makeResponse(400, "unexpected_body");
+      body = new TextDecoder("utf-8", { fatal: true }).decode(all);
+    } catch { return makeResponse(400, "invalid_body"); }
   }
   const headers = new Headers(await signedHeaders(request.method, url.pathname, body, env.QWEN_MOBILE_SHARED_KEY));
   if (body) headers.set("content-type", "application/json");
