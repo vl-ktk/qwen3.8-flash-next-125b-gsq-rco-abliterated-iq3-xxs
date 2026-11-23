@@ -15,6 +15,24 @@ function mockEngine({ verifyFails = false, stopFails = false } = {}) {
   return { calls, engine };
 }
 
+test("real Strata adapter does not truncate thinking or final answers at 256 tokens", async () => {
+  const calls = [];
+  const engine = createSc117StrataEngine({ fetchImpl: async (url, options) => {
+    calls.push({ url, options });
+    return { ok: true, json: async () => url.endsWith("/v1/status") ? {} :
+      { choices: [{ message: { content: "42" } }] } };
+  } });
+  const result = await engine.generate({ context: { env: { STRATA_API_KEY: "test" } } }, "", [{ role: "user", content: "19+23?" }]);
+  assert.equal(result.text, "42");
+  const request = calls.find(c => c.url.endsWith("/v1/chat/completions"));
+  assert.ok(request);
+  const body = JSON.parse(request.options.body);
+  assert.equal(body.model, "ktk-sc117-iq3xxs");
+  assert.ok(!Object.hasOwn(body, "max_tokens"), "the pinned model/server owns the output budget");
+  assert.deepEqual(body.messages, [{ role: "user", content: "19+23?" }]);
+  assert.equal(request.options.signal.aborted, false);
+});
+
 test("manual controller is unloaded and has no background start on status or request", async () => {
   const { engine, calls } = mockEngine(), control = createSc117ManualLifecycle({ engine });
   assert.deepEqual(control.status(), { state: "unloaded", model_loaded: false, active_requests: 0 });
@@ -34,8 +52,21 @@ test("explicit load, bounded generation, and explicit owned unload", async () =>
   assert.deepEqual(calls, ["start", "verify", "generate", "stop"]);
   assert.equal(control.status().model_loaded, false);
   await assert.rejects(control.generate({ prompt: "no auto-load" }), /model_not_loaded/);
-  await assert.rejects(control.generate({ prompt: "a".repeat(4097) }), /prompt_invalid/);
+  await assert.rejects(control.generate({ prompt: "a".repeat(16385) }), /prompt_invalid/);
   assert.deepEqual(calls, ["start", "verify", "generate", "stop"]);
+});
+
+test("local conversation accepts larger prompts and dozens of turns without silently truncating", async () => {
+  const { engine } = mockEngine();
+  let observed = null;
+  engine.generate = async (_handle, _prompt, messages) => { observed = messages; return { text: "ok" }; };
+  const controller = createSc117ManualLifecycle({ engine });
+  await controller.load({ ownerApproved: true });
+  const messages = Array.from({ length: 41 }, (_, index) => ({ role: index % 2 ? "assistant" : "user", content: "x".repeat(1000) }));
+  assert.equal((await controller.generate({ messages })).text, "ok");
+  assert.equal(observed.length, 41);
+  await assert.rejects(controller.generate({ messages: [...messages, { role: "assistant", content: "extra" }, { role: "user", content: "extra" }] }), /prompt_invalid/);
+  await controller.unload({ ownerApproved: true });
 });
 
 test("unload drains an active request, rejects new requests, then exact-stops", async () => {
