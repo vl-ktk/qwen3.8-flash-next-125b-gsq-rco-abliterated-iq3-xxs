@@ -219,7 +219,8 @@ test("exact legacy native config migrates only explicitly, preserving rollback a
   const f = await fixture(t), dir = path.join(f.modelRoot, "ktk-runtime");
   const config = sc117ServeConfig(f.modelRoot, 64 * 2 ** 30, path.join(f.strataRoot, "terminal", "0.1.63", "data", "expert-profile.bin"));
   const legacy = { ...config, args: config.args.filter((_arg, index, args) =>
-    !["--spec", "--prefill", "--expert-profile"].includes(args[index]) && !["--spec", "--prefill", "--expert-profile"].includes(args[index - 1])) };
+    !["--spec", "--prefill", "--expert-profile"].includes(args[index]) && !["--spec", "--prefill", "--expert-profile"].includes(args[index - 1]))
+    .map((arg, index, args) => args[index - 1] === "--max-context" ? "8192" : arg) };
   delete legacy.drafting;
   const prior = JSON.stringify(legacy, null, 2) + "\n";
   await mkdir(dir);const target = path.join(dir, "run-config.json");await writeFile(target, prior);
@@ -270,7 +271,8 @@ test("resident budget uses the verified shipped 48x512 profile and rejects corru
 test(".55 config adds only the pinned profile with its own rollback backup", async t => {
   const f = await fixture(t);const ready = await validateSc117InferenceReady(f);
   const config = sc117ServeConfig(f.modelRoot, 64 * 2 ** 30, ready.expertProfile);
-  const previous = { ...config, args: config.args.filter((_arg, index, args) => args[index] !== "--expert-profile" && args[index - 1] !== "--expert-profile") };
+  const previous = { ...config, args: config.args.filter((_arg, index, args) => args[index] !== "--expert-profile" && args[index - 1] !== "--expert-profile")
+    .map((arg, index, args) => args[index - 1] === "--max-context" ? "8192" : arg) };
   const old = JSON.stringify(previous, null, 2) + "\n";
   const dir = path.join(f.modelRoot, "ktk-runtime");await mkdir(dir);
   await writeFile(path.join(dir, "run-config.json"), old);
