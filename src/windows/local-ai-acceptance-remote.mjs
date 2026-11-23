@@ -476,8 +476,11 @@ export async function queueKtkAcceptanceJob(job, { dataRoot, invokeCommand = inv
 export async function inspectKtkAcceptanceTask({ invokeCommand = invoke } = {}) {
   const script = `$ErrorActionPreference='Stop';
     ${runtimeEvidencePowerShell}
+    $inspectStage='scheduler_lookup';
+    try {
     $u=Get-ScheduledTask -TaskName 'KTKQwenUserUpdater' -TaskPath '\\' -ErrorAction Stop;
     $t=Get-ScheduledTask -TaskName 'KTKQwenCUDAAcceptance' -TaskPath '\\' -ErrorAction Stop;
+    $inspectStage='task_identity';
     if (@($u.Actions).Count -ne 1 -or @($t.Actions).Count -ne 1 -or @($t.Triggers | Where-Object { $null -ne $_ }).Count -ne 0 -or
         $t.Principal.LogonType -ne 'Interactive' -or $t.Principal.RunLevel -ne 'Limited') { throw 'acceptance_task_untrusted' };
     $node=[string]$u.Actions[0].Execute;
@@ -495,24 +498,41 @@ export async function inspectKtkAcceptanceTask({ invokeCommand = invoke } = {}) 
       if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $item.Length -lt 1) { throw 'acceptance_file_untrusted' } };
     $owner=Get-Content -LiteralPath (Join-Path $root 'owner.json') -Raw|ConvertFrom-Json;
     if ($owner.schema -ne 1 -or [string]$owner.sid -cne $sid) { throw 'acceptance_owner_untrusted' };
+    $inspectStage='scheduler_info';
     $info=Get-ScheduledTaskInfo -TaskName 'KTKQwenCUDAAcceptance' -TaskPath '\\' -ErrorAction Stop;
     $lastRun=$null;if ($info.LastRunTime.Year -gt 2000) { $lastRun=$info.LastRunTime.ToUniversalTime().ToString('o') };
-    $out=@{task_trusted=$true;task_state=[string]$t.State;task_last_result=[long]$info.LastTaskResult;task_last_run_utc=$lastRun;report=$null;runtime_diagnostic=(Read-KTKRuntimeEvidence $local)};
+    # Status must not fail because the OPTIONAL Strata log metadata is unavailable.
+    $runtimeDiag=$null;
+    try { $runtimeDiag=Read-KTKRuntimeEvidence $local } catch { $runtimeDiag=$null };
+    $out=@{task_trusted=$true;task_state=[string]$t.State;task_last_result=[long]$info.LastTaskResult;task_last_run_utc=$lastRun;report=$null;runtime_diagnostic=$runtimeDiag};
+    $inspectStage='report_metadata';
     $file=Join-Path $reports 'cuda-acceptance.json';
     if (Test-Path -LiteralPath $file) {
       $item=Get-Item -LiteralPath $file -Force -ErrorAction Stop;
-      if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $item.Length -gt 4096 -or $item.Length -lt 1) { throw 'acceptance_report_untrusted' };
+      if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $item.Length -gt 16384 -or $item.Length -lt 1) { throw 'acceptance_report_untrusted' };
+      $inspectStage='report_parse';
       $out.report=Get-Content -LiteralPath $file -Raw|ConvertFrom-Json;
+      $inspectStage='job_receipt';
       $job=Get-Content -LiteralPath (Join-Path $env:ProgramData 'KTK\\Updater\\public\\cuda-acceptance-job.json') -Raw|ConvertFrom-Json;
       $out.job_action=[string]$job.action;
       if ($out.report.attempt -cne $job.attempt -or ($job.action -ceq 'runtime_diagnostics' -and $out.report.action -cne $job.action)) { $out.report=$null };
     };
-    $out|ConvertTo-Json -Depth 6 -Compress`;
+    $inspectStage='serialize';
+    $out|ConvertTo-Json -Depth 6 -Compress
+    } catch {
+      # Never return PowerShell exception text, file paths, credentials or report content.
+      @{ task_trusted=$false;task_state='unknown';inspect_failure=$inspectStage }|ConvertTo-Json -Compress
+    }`;
   const sys = process.env.SystemRoot ?? "C:\\Windows";
   try {
     const result = await invokeCommand(path.win32.join(sys, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
-      ["-NoProfile", "-NonInteractive", "-Command", script], { shell: false, windowsHide: true, timeout: 12000, maxBuffer: 8192 });
+      ["-NoProfile", "-NonInteractive", "-Command", script], { shell: false, windowsHide: true, timeout: 20000, maxBuffer: 32768 });
     const raw = JSON.parse(result.stdout);
+    if (raw?.task_trusted === false) {
+      const stages = new Set(["scheduler_lookup", "task_identity", "scheduler_info", "report_metadata", "report_parse", "job_receipt", "serialize"]);
+      return { task_trusted: false, task_state: "unknown", status: "unknown",
+        inspect_failure: stages.has(raw.inspect_failure) ? raw.inspect_failure : "probe_unavailable", independent_verification: false };
+    }
     if (raw.task_trusted !== true || !["Ready", "Running", "Disabled", "Queued"].includes(raw.task_state)) fail("acceptance_task_untrusted");
     const base = { task_trusted: true, task_state: raw.task_state, status: "not_reported",
       task_last_result: Number.isSafeInteger(raw.task_last_result) && raw.task_last_result >= 0 && raw.task_last_result <= 0xffffffff ? raw.task_last_result : null,
@@ -548,5 +568,11 @@ export async function inspectKtkAcceptanceTask({ invokeCommand = invoke } = {}) 
       cuda_engine: { version: "0.1.63", variant: r.cuda_engine.variant }, assets_sha256_verified: 6,
       manual_cycles: r.manual_cycles.map(c => ({ cycle: c.cycle, response: c.response, runtime_state: "stopped",
         ...(c.runtime_observation ? { runtime_observation: telemetry(c.runtime_observation) } : {}) })) };
-  } catch { return { task_trusted: false, task_state: "unknown", status: "unknown", independent_verification: false }; }
+  } catch (error) {
+    const inspect_failure = error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" ? "probe_output_limit" :
+      error?.killed === true ? "probe_timeout" :
+      error?.code === "acceptance_report_untrusted" ? "report_contract" :
+      error?.code === "acceptance_task_untrusted" ? "task_contract" : "probe_unavailable";
+    return { task_trusted: false, task_state: "unknown", status: "unknown", inspect_failure, independent_verification: false };
+  }
 }

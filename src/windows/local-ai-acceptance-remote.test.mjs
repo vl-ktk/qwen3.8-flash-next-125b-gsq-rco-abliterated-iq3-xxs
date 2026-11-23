@@ -58,9 +58,34 @@ test("bounded acceptance reports require both real-answer cycles and stopped CUD
     assert.equal((await inspect(bad)).status, "unknown");
   }
   assert.match(script, /KTKQwenCUDAAcceptance/);
+  assert.match(script, /\$inspectStage='report_metadata'/);
+  assert.match(script, /\$inspectStage='job_receipt'/);
+  assert.match(script, /\$runtimeDiag=Read-KTKRuntimeEvidence/);
+  assert.match(script, /\$item\.Length -gt 16384/);
   assert.match(script, /KTK\\Updater\\public\\cuda-acceptance-job\.json/);
   assert.doesNotMatch(script, /\b(?:Start-ScheduledTask|Stop-Process|Start-Process|Remove-Item|Set-Item)\b/i);
   assert.equal((await inspectKtkAcceptanceTask({ invokeCommand: async () => { throw Error("private token"); } })).status, "unknown");
+});
+
+test("unknown acceptance status distinguishes fixed inspection stages without leaking exception text", async () => {
+  const cases = [
+    [{ task_trusted: false, task_state: "unknown", inspect_failure: "report_metadata" }, "report_metadata"],
+    [{ task_trusted: false, task_state: "unknown", inspect_failure: "job_receipt" }, "job_receipt"],
+    [{ task_trusted: false, task_state: "unknown", inspect_failure: "PRIVATE_PATH" }, "probe_unavailable"],
+  ];
+  for (const [response, expected] of cases) {
+    const status = await inspectKtkAcceptanceTask({ invokeCommand: async () => ({ stdout: JSON.stringify(response) }) });
+    assert.equal(status.inspect_failure, expected);
+    assert.equal(status.status, "unknown");
+    assert.equal(status.independent_verification, false);
+    assert.ok(!JSON.stringify(status).includes("PRIVATE_PATH"));
+  }
+  for (const [error, expected] of [[Object.assign(Error("PRIVATE_KEY"), { code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" }), "probe_output_limit"],
+    [Object.assign(Error("PRIVATE_PATH"), { killed: true }), "probe_timeout"], [Error("PRIVATE_SECRET"), "probe_unavailable"]]) {
+    const status = await inspectKtkAcceptanceTask({ invokeCommand: async () => { throw error; } });
+    assert.equal(status.inspect_failure, expected);
+    assert.ok(!JSON.stringify(status).includes("PRIVATE"));
+  }
 });
 
 test("MCP exposes only fixed acceptance plans and confirmations with updater authorization", async () => {
