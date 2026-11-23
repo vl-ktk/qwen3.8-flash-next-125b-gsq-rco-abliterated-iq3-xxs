@@ -96,6 +96,26 @@ test("PowerShell inspector output parsing is bounded and failure reasons never e
   assert.equal(bom.task_trusted, true);
 });
 
+test("acceptance reader decodes strictly canonical UTF-8 reports without leaking private stdout", async () => {
+  const report = { schema: 1, source: "KTK_user_cuda_acceptance", attempt, at: "2026-11-23T17:27:10Z",
+    status: "passed", action: "cuda_acceptance", phase: "verified_and_stopped", inference_verified: true,
+    backend: "cuda", runtime_state: "stopped", assets_sha256_verified: 6,
+    cuda_engine: { version: "0.1.63", variant: "cuda13" },
+    manual_cycles: [{ cycle: 1, response: "42", runtime_state: "stopped" },
+      { cycle: 2, response: "Париж", runtime_state: "stopped" }] };
+  const data = JSON.stringify({ ...ready, report });
+  const encoded = Buffer.from(data, "utf8").toString("base64");
+  const result = await inspectKtkAcceptanceTask({ invokeCommand: async () => ({ stdout: encoded + "\n" }) });
+  assert.equal(result.status, "passed");
+  assert.equal(result.manual_cycles[1].response, "Париж");
+  for (const text of ["PRIVATE_TEXT\n" + encoded, encoded.slice(0, -2) + "##"]) {
+    const fail = await inspectKtkAcceptanceTask({ invokeCommand: async () => ({ stdout: text }) });
+    assert.equal(fail.status, "unknown");
+    assert.equal(fail.inspect_failure, "probe_json_invalid");
+    assert.ok(!JSON.stringify(fail).includes("PRIVATE"));
+  }
+});
+
 test("Windows acceptance inspector PowerShell command syntax and read-only task probe", { skip: process.platform !== "win32" }, async t => {
   const dir = await mkdtemp(path.join(tmpdir(), "ktk-acceptance-ps-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
