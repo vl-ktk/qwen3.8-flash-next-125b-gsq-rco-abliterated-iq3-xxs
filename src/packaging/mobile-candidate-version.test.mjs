@@ -36,6 +36,11 @@ test("mobile transport in candidate remains offline, non-autostart and without p
   assert.match(packaging, /src\/windows\/mobile-chat-origin\.mjs/);
   assert.match(packaging, /src\/windows\/mobile-panel\/launcher\.mjs/);
   assert.match(packaging, /scripts\/Provision-KTKMobileKey\.ps1/);
+  const launcher = await read("scripts/Start-KTKMobileChat.cmd");
+  assert.match(packaging, /scripts\/Start-KTKMobileChat\.cmd/);
+  assert.match(launcher, /runtime\\mobile-panel\\launcher\.mjs/);
+  assert.doesNotMatch(launcher, /schtasks|sc\.exe|cloudflared|start-service|powershell.*-Create/i);
+
   const source = await read("scripts/Provision-KTKMobileKey.ps1");
   assert.match(source, /-not \$Create/);
   assert.doesNotMatch(source, /Start-Service|Register-ScheduledTask|wrangler deploy/i);
