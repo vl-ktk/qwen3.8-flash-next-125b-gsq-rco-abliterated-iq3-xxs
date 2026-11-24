@@ -1,3 +1,12 @@
+## Mobile setup control-plane checkpoint — 24.11.2026
+
+- Previous exact head be71de7d3ab43c25d9ca204378d04b7beaa00604: Windows CI 45453759814 SUCCESS; Edge CI 45453759763 SUCCESS. ALEX online at 18:31:36 UTC, installed KTK 0.18.65 / MCP 0.15.2.
+- Added src/windows/mobile-setup-remote.mjs: fixed-operation and confirmation validation, single-use operation-bound plans, fresh task readiness checks, serialized dispatch, exact job contract, bounded receipt normalization by attempt/action/timestamp. Distinguishes queued/running/reported/expired/unknown; start_requested is not proof of working listener. Seven offline tests added and native Windows workflow updated.
+- Controller uses injectable native adapters and defaults to fail closed. Native Task Scheduler registration, trusted inspection, protected queue, updater routes, MCP/edge scope wiring and packaging/release integration remain. Sync credential/pairing is outstanding. No production changes, no key/ACL edits, no GPU.
+- Source rollback base be71de7d3ab43c25d9ca204378d04b7beaa00604; live Windows .65 and existing Workers unchanged. New commit CI must be checked.
+
+---
+
 ## Mobile setup original-user runner checkpoint — 24.11.2026
 
 - Previous exact-head b8ae078cb504 Windows CI 45453017941 and Edge CI 45453017721 SUCCESS. ALEX 17:52:48 UTC online, KTK .65 installed, MCP ready.
