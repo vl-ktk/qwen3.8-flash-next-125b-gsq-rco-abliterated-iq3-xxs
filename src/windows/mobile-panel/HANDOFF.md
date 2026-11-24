@@ -1,3 +1,12 @@
+## Mobile setup native registration checkpoint — 24.11.2026
+
+- Exact previous head cf8a18d649742c6a99f9fa6a57abf0d054bb6b5f: Windows CI 45460794544 and Edge CI 45460794421 SUCCESS. ALEX online 18:44:46 UTC, KTK 0.18.65.
+- Added scripts/Register-KTKMobileSetup.ps1, separate fixed demand-only original-user task bound to enrolled KTKQwenUserUpdater SID, node, path and owner marker. Requires original owner or SYSTEM installer. CheckOnly inspects without creation. Refuses foreign/existing misconfigured/busy task; TASK_CREATE only; no triggers, automatic launch, password, key creation or GPU. Native CI fixture registers only fake actions, checks read-only inspection, wrong action refusal, idempotency and no execution. Native tests not yet run on this head.
+- Registration helper remains source-only, not yet copied/registered by installer/updater. Next: trusted native task inspection and fixed protected queue; wire updater routes, MCP and Cloudflare; include package/installer/sync version gates and credential pairing. Do not assume Windows runner protected directory ACLs before native verification; previous mock CI is not live proof.
+- No new production release, Windows/task/secret changes or GPU tests. Current Windows rollback base .65 and Worker versions unchanged. Source rollback base cf8a18d649742c6a99f9fa6a57abf0d054bb6b5f.
+
+---
+
 ## Mobile setup control-plane checkpoint — 24.11.2026
 
 - Previous exact head be71de7d3ab43c25d9ca204378d04b7beaa00604: Windows CI 45453759814 SUCCESS; Edge CI 45453759763 SUCCESS. ALEX online at 18:31:36 UTC, installed KTK 0.18.65 / MCP 0.15.2.

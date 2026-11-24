@@ -69,6 +69,9 @@ jobs:
       - name: Demand-only acceptance task registration (fake action, never executed)
         shell: powershell
         run: ./.github/tests/cuda-acceptance-task.ps1
+      - name: Demand-only mobile setup task registration (fake actions, never executed)
+        shell: powershell
+        run: ./.github/tests/mobile-setup-task.ps1
       - name: Remote updater and native SYSTEM PATH regression (offline)
         run: node --test src/windows/remote-update.test.mjs src/windows/local-ai-remote.test.mjs scripts/Run-KTKUserUpdate.test.mjs scripts/Run-KTKLocalAIJob.test.mjs src/windows/pc-maintenance.test.mjs src/windows/pc-updater-staging.test.mjs src/windows/pc-maintenance.integration.test.mjs
       - name: Manual local chat against a simulated Strata engine
