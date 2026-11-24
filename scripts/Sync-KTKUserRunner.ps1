@@ -7,17 +7,28 @@ param([Parameter(Mandatory=$true)][string]$PackagePath,
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if ($Version -cnotmatch '^0\.18\.[1-9][0-9]{0,3}$') { throw 'user_runner_version_invalid' }
-$syncOnly = $Version -in @('0.18.43','0.18.44','0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65')
+$syncOnly = $Version -in @('0.18.43','0.18.44','0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66')
 $files = @('Run-KTKUserUpdate.mjs','Run-KTKLocalAIJob.mjs','runtime\local-ai-setup.mjs')
 $newFiles = @()
 if ($syncOnly) {
     $files += @('runtime\strata-installer.mjs','runtime\sc117-model.mjs','runtime\sc117-inference.mjs')
 }
-if ($Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65')) {
+if ($Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66')) {
     $newFiles = @('Run-KTKCUDAAcceptance.mjs','Start-KTKLocalChat.mjs','Start-KTKLocalChat.cmd',
         'runtime\sc117-lifecycle.mjs','runtime\local-chat.mjs','runtime\local-chat-ui.mjs','runtime\sc117-acceptance.mjs',
         'runtime\local-ai-acceptance-remote.mjs')
     $files += $newFiles
+}
+$mobileRelease = $Version -ceq '0.18.66'
+if ($mobileRelease) {
+    # Both new dependencies are also required by the revised remote-update
+    # imports used by the existing original-user runtime.
+    $mobileFiles = @('Run-KTKMobileSetup.mjs','runtime\mobile-setup-remote.mjs','runtime\mobile-setup-native.mjs')
+    $newFiles += $mobileFiles
+    $files += $mobileFiles
+    $registrar = Join-Path $PackagePath 'Register-KTKMobileSetup.ps1'
+    if (-not (Test-Path -LiteralPath $registrar -PathType Leaf) -or
+        ([IO.File]::GetAttributes($registrar) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'user_runner_payload_incomplete' }
 }
 foreach ($relative in $files) {
     $source = Join-Path $PackagePath $relative
@@ -63,7 +74,7 @@ if ($ownerFile.PSIsContainer -or ($ownerFile.Attributes -band [IO.FileAttributes
     $ownerFile.Length -lt 1 -or $ownerFile.Length -gt 4096) { throw 'user_runner_owner_untrusted' }
 $owner = Get-Content -LiteralPath $ownerFile.FullName -Raw | ConvertFrom-Json
 if ($owner.schema -ne 1 -or [string]$owner.sid -cne $sid) { throw 'user_runner_owner_untrusted' }
-if ($Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65')) {
+if ($Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66')) {
     # A running local panel may own the model. Do not modify its user runtime.
     $tcp = [Net.Sockets.TcpClient]::new()
     $panelListening = $false
@@ -71,6 +82,19 @@ if ($Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','
     catch { }
     finally { $tcp.Dispose() }
     if ($panelListening) { throw 'user_runner_panel_running' }
+}
+
+if ($mobileRelease) {
+    # Do not replace runtime components under an active mobile listener or
+    # a running/queued setup task. No process is stopped by this migration.
+    $mobileTasks = @(Get-ScheduledTask -TaskPath '\' -ErrorAction Stop | Where-Object { $_.TaskName -ceq 'KTKQwenMobileSetup' })
+    if ($mobileTasks.Count -gt 1 -or ($mobileTasks.Count -eq 1 -and $mobileTasks[0].State -ne 'Ready')) { throw 'user_runner_mobile_task_busy' }
+    $tcp = [Net.Sockets.TcpClient]::new()
+    $mobileListening = $false
+    try { $tcp.Connect('127.0.0.1',18767); $mobileListening = $true }
+    catch {}
+    finally { $tcp.Dispose() }
+    if ($mobileListening) { throw 'user_runner_mobile_panel_running' }
 }
 
 # Stage and verify every byte before replacing any existing file. A crash
@@ -101,8 +125,13 @@ try {
         $changes += $item
         if ((Get-FileHash -LiteralPath $item.target -Algorithm SHA256).Hash -cne $item.sha256) { throw 'user_runner_written_checksum' }
     }
-    if ($Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65')) {
+    if ($Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66')) {
         & (Join-Path $PackagePath 'Register-KTKCUDAAcceptance.ps1') -UserRoot $root -OwnerSid $sid | Out-Null
+    }
+    if ($mobileRelease) {
+        # The fixed verified registrar performs TASK_CREATE only, after
+        # all files are staged and checked. It never starts this task.
+        & (Join-Path $PackagePath 'Register-KTKMobileSetup.ps1') -UserRoot $root -OwnerSid $sid | Out-Null
     }
     $syncSucceeded = $true
 } catch {

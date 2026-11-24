@@ -1,3 +1,12 @@
+## KTK 0.18.66 migration candidate — 25.11.2026
+
+- Previous 8ad1ad2e9bd392b19e686d49776045fb24785220: Windows source/native tests succeeded, both full CI failed at packaging assertion result.fileCount 85 !== 81 (runs 45482713227, 45482713243). Fixed stale expected count (85 ZIP, 83 manifest records). ALEX online 23:16:26 UTC, KTK .65.
+- Candidate version .66 in lock, Setup.iss, Windows workflow and version regression test; preserve all historical update gates and introduce unique updater rotation task 066. Sync-only and acceptance gates include .66, so update does not requeue old downloads. Verified installer and existing original-user runner sync now include new runner, runtime dependencies and separate registrar; registrar called only after fixed files staged/verified. Guard existing mobile setup task/port against active migration. Added migration regression.
+- IMPORTANT unresolved live prerequisites: existing installed MCP directory ACL explicitly grants SYSTEM/Admins/LocalService, not limited original user; mobile runner/launcher currently refer to installed Program Files package. Protected ProgramData parent ACL also requires verification. Do not treat a passed offline CI as successful live setup. Need a reviewed original-user read-only package access solution that does not grant unrelated rights, and separately authorized key synchronization; do not change live ACL or expose keys through MCP. .66 candidate not ready for production while these are unresolved. OAuth mobile scope requires consent/tool discovery after deployment.
+- No merge, release, live Windows, secret, ACL or Worker mutation. Previous .65 remains live. Source rollback base 8ad1ad2e9bd392b19e686d49776045fb24785220. New CI pending.
+
+---
+
 ## Mobile setup end-to-end routing checkpoint — 24.11.2026
 
 - Exact previous head f952ca28feb04d45a8432b30ed5155f15d6afb46: Edge CI 45466679311 SUCCESS; Windows CI 45466679419 SUCCESS. ALEX online at 20:35:32 UTC, KTK .65 installed.
