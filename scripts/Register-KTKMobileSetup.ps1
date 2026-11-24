@@ -60,11 +60,12 @@ function Assert-MobileSetupTask($task) {
         [int]$task.Settings.RestartCount -ne 0 -or
         $task.State -ne 'Ready') { throw 'mobile_setup_existing_task_untrusted_or_busy' }
 }
+# A successful root enumeration distinguishes absence from a failed CIM
+# provider without depending on localized exception identifiers.
+$matches = @(Get-ScheduledTask -TaskPath '\' -ErrorAction Stop | Where-Object { $_.TaskName -ceq $name })
+if ($matches.Count -gt 1) { throw 'mobile_setup_task_lookup_failed' }
 $existing = $null
-try { $existing = Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction Stop }
-catch {
-    if ([string]$_.FullyQualifiedErrorId -notmatch 'NoMatchingMSFT_ScheduledTaskObjectsFound|ObjectNotFound') { throw 'mobile_setup_task_lookup_failed' }
-}
+if ($matches.Count -eq 1) { $existing = $matches[0] }
 if ($existing) {
     Assert-MobileSetupTask $existing
     Write-Output 'KTK_MOBILE_SETUP_TASK_READY'

@@ -1,3 +1,13 @@
+## Mobile setup native queue checkpoint — 24.11.2026
+
+- Previous head efa881c334d08e3b8449163adef0a130468587bd: Edge CI 45463000098 SUCCESS; Windows CI 45463000066 FAILED in new registration fixture only (mobile_setup_task_lookup_failed, job 138690357986). ALEX online 19:04:59 UTC, .65.
+- Fixed missing-task detection via successful root Task Scheduler enumeration (not localized error ID); retains TASK_CREATE-only registration and existing task validation.
+- Added native inspector and fixed protected queue in src/windows/mobile-setup-native.mjs. Checks original user/updater/task identity, bounded request/report, non-reparse paths, protected directory/file ACLs; rechecks exact published attempt before fixed schtasks /run. No arbitrary command or credentials. Queue failure leaves expiring request, never reports successful launch. Added six tests including Windows PowerShell parser and mocked queue/inspection.
+- Native adapter not yet wired to updater, MCP or release package. Needs real Windows ACL/access verification: existing ProgramData KTK parent and installed package rights may prevent original-user reads. No relaxation or change of live ACLs. Current CI pending. Next: updater routes, registry and edge authorization, package/version gates, secure key sync and real acceptance.
+- Source rollback base efa881c334d08e3b8449163adef0a130468587bd. Live .65 and both Workers unchanged; no task/secret/GPU changes.
+
+---
+
 ## Mobile setup native registration checkpoint — 24.11.2026
 
 - Exact previous head cf8a18d649742c6a99f9fa6a57abf0d054bb6b5f: Windows CI 45460794544 and Edge CI 45460794421 SUCCESS. ALEX online 18:44:46 UTC, KTK 0.18.65.

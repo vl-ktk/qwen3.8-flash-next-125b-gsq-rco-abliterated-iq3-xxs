@@ -65,7 +65,7 @@ jobs:
       - name: Manual chat and explicit CUDA acceptance contracts (offline, no GPU)
         run: node --test src/windows/sc117-inference.test.mjs src/windows/local-chat.test.mjs src/windows/sc117-lifecycle.test.mjs src/windows/sc117-acceptance.test.mjs src/windows/local-ai-acceptance-remote.test.mjs scripts/Run-KTKCUDAAcceptance.test.mjs
       - name: Original-user mobile setup runner contracts (offline mocks)
-        run: node --test scripts/Run-KTKMobileSetup.test.mjs src/windows/mobile-setup-remote.test.mjs
+        run: node --test scripts/Run-KTKMobileSetup.test.mjs src/windows/mobile-setup-remote.test.mjs src/windows/mobile-setup-native.test.mjs
       - name: Demand-only acceptance task registration (fake action, never executed)
         shell: powershell
         run: ./.github/tests/cuda-acceptance-task.ps1
