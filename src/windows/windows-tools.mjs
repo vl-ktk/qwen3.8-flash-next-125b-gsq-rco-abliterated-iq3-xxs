@@ -407,6 +407,60 @@ try {
 `,
   // Separate 9-second read-only task probe: a stalled Scheduler RPC must NOT
   // fail the primary machine/file diagnostics or any KTK service.
+  mobile_setup_status: PREFIX + `
+$root = Join-Path $env:ProgramFiles 'KTK\\QwenMCP'
+$out = [ordered]@{
+  package_files_present=$null; task_state='unavailable'; task_configuration_matches=$null
+  task_last_result=$null; port_state='unavailable'
+}
+try {
+  $required = @('Provision-KTKMobileKey.ps1','Sync-KTKMobileKey.ps1','Configure-KTKMobileStartup.ps1',
+    'Verify-KTKPackage.ps1','bin\\node.exe','runtime\\mobile-panel\\launcher.mjs',
+    'runtime\\mobile-chat-origin.mjs','runtime\\mobile-chat-store.mjs')
+  $out.package_files_present = $true
+  foreach ($relative in $required) {
+    $item = Get-Item -LiteralPath (Join-Path $root $relative) -Force -ErrorAction Stop
+    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+      $out.package_files_present = $false
+      break
+    }
+  }
+} catch {
+  if ($_.CategoryInfo.Category -eq 'ObjectNotFound') { $out.package_files_present = $false }
+  else { $out.package_files_present = $null }
+}
+try {
+  $task = Get-ScheduledTask -TaskName 'KTKQwenMobilePanel' -TaskPath '\\' -ErrorAction Stop
+  $state = [string]$task.State
+  if ($state -in @('Ready','Running','Queued','Disabled')) { $out.task_state = $state }
+  $node = Join-Path $root 'bin\\node.exe'
+  $entry = Join-Path $root 'runtime\\mobile-panel\\launcher.mjs'
+  $expected = '"' + $entry + '"'
+  $out.task_configuration_matches = (@($task.Actions).Count -eq 1 -and
+    [string]$task.Actions[0].Execute -ceq $node -and
+    [string]$task.Actions[0].Arguments -ceq $expected -and
+    [string]$task.Actions[0].WorkingDirectory -ceq $root -and
+    [string]$task.Principal.LogonType -eq 'Interactive' -and
+    [string]$task.Principal.RunLevel -eq 'Limited' -and
+    [string]$task.Settings.ExecutionTimeLimit -ceq 'PT0S')
+  try {
+    $info = Get-ScheduledTaskInfo -TaskName 'KTKQwenMobilePanel' -TaskPath '\\' -ErrorAction Stop
+    $out.task_last_result = [long]$info.LastTaskResult
+  } catch {}
+} catch {
+  if ([string]$_.FullyQualifiedErrorId -match 'NoMatchingMSFT_ScheduledTaskObjectsFound|ObjectNotFound') {
+    $out.task_state = 'not_found'
+  }
+}
+try {
+  # Enumerate listener metadata only; never connect to or start a process.
+  $listeners = @(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object { $_.LocalPort -eq 18767 })
+  if ($listeners.Count -eq 0) { $out.port_state = 'not_listening' }
+  elseif (@($listeners | Where-Object { $_.LocalAddress -ne '127.0.0.1' }).Count -gt 0) { $out.port_state = 'unexpected_bind' }
+  else { $out.port_state = 'loopback_listening' }
+} catch {}
+[pscustomobject]$out | ConvertTo-Json -Compress
+`,
   pc_oneshot_task_status: PREFIX + `
 $out = [ordered]@{ state='unknown'; last_result=$null }
 try {
@@ -434,7 +488,7 @@ function validate(name, args) {
     return {};
   }
   if (name === "local_ai_acceptance_run") return validateAcceptanceConfirmation(args);
-  if (["system_info", "system_monitor", "admin_status", "pc_preflight", "storage_check", "runtime_check", "installation_plan", "pc_full_audit", "pc_gpu_audit", "pc_storage_audit", "pc_storage_mapping", "pc_memory_audit", "pc_install_diagnostics", "pc_user_task_status", "pc_oneshot_task_status", "pc_readiness_report", "pc_performance_advice", "pc_maintenance_status", "local_ai_install_status", "local_ai_health", "model_status", "update_status", "update_resume"].includes(name)) {
+  if (["system_info", "system_monitor", "admin_status", "pc_preflight", "storage_check", "runtime_check", "installation_plan", "pc_full_audit", "pc_gpu_audit", "pc_storage_audit", "pc_storage_mapping", "pc_memory_audit", "pc_install_diagnostics", "pc_user_task_status", "pc_oneshot_task_status", "mobile_setup_status", "pc_readiness_report", "pc_performance_advice", "pc_maintenance_status", "local_ai_install_status", "local_ai_health", "model_status", "update_status", "update_resume"].includes(name)) {
     if (keys.length) throw safeError("invalid_arguments");
     return {};
   }
@@ -480,7 +534,7 @@ export async function runPowerShellQuery(name, args, { platform = process.platfo
   let result;
   try {
     result = await invoke(exe, ["-NoProfile", "-NonInteractive", "-NoLogo", "-EncodedCommand", script], {
-      windowsHide: true, shell: false, timeout: ["pc_storage_mapping", "pc_user_task_status", "pc_oneshot_task_status"].includes(name) ? 9000 : name === "system_monitor" ? 12000 : ["pc_full_audit", "pc_gpu_audit", "pc_storage_audit", "pc_memory_audit", "pc_install_diagnostics"].includes(name) ? 30000 : 8000, maxBuffer: MAX_TEXT, encoding: "utf8", env,
+      windowsHide: true, shell: false, timeout: ["pc_storage_mapping", "pc_user_task_status", "pc_oneshot_task_status", "mobile_setup_status"].includes(name) ? 9000 : name === "system_monitor" ? 12000 : ["pc_full_audit", "pc_gpu_audit", "pc_storage_audit", "pc_memory_audit", "pc_install_diagnostics"].includes(name) ? 30000 : 8000, maxBuffer: MAX_TEXT, encoding: "utf8", env,
     });
   } catch { throw safeError("powershell_unavailable"); }
   if (typeof result.stdout !== "string" || Buffer.byteLength(result.stdout, "utf8") > MAX_TEXT) throw safeError("powershell_unavailable");
@@ -547,6 +601,11 @@ const DEFINITIONS = Object.freeze({
   pc_readiness_report: {
     name: "pc_readiness_report", description: "Combine fresh read-only Windows 11, NVIDIA, NVMe, RAM and KTK diagnostics into blockers, next actions and unknowns. No model download or execution.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+  },
+  mobile_setup_status: {
+    name: "mobile_setup_status", description: "Read only fixed mobile package file presence, scheduled-task metadata and loopback port 18767. Does not read keys or start tasks; original-user ACL, live inference, and listener identity are not verified.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
   },
   pc_performance_advice: {
     name: "pc_performance_advice", description: "Read-only Windows 11 RAM/VRAM pressure and conservative performance recommendations. Never clears RAM, resets GPU, disables apps, changes power settings or starts the local AI model.",
@@ -682,7 +741,7 @@ async function readAllowedFile(filePath, roots) {
 export function createWindowsToolRegistry({ allowedFileRoots = [], runWindowsQuery = runPowerShellQuery, readNvidia = queryNvidiaGpus, identityConfigured = false,
   updater = callLocalUpdater, updaterKey = null } = {}) {
   if (!Array.isArray(allowedFileRoots) || allowedFileRoots.some(root => typeof root !== "string" || !path.isAbsolute(root))) throw safeError("invalid_file_roots");
-  const available = ["system_info", "system_monitor", "process_list", "service_status", "app_status", "admin_status", "pc_preflight", "storage_check", "runtime_check", "installation_plan", "pc_full_audit", "pc_gpu_audit", "pc_storage_audit", "pc_memory_audit", "pc_install_diagnostics", "pc_readiness_report", "pc_performance_advice", ...(updaterKey ? ["local_ai_runtime_diagnostics", "local_ai_acceptance_prepare", "local_ai_acceptance_run", "local_ai_acceptance_status", "pc_maintenance_preview", "pc_maintenance_apply", "pc_maintenance_status", "local_ai_install_status", "local_ai_health", "model_status", "local_ai_install_prepare", "local_ai_install_resume", "local_ai_repair", "update_status", "update_apply", "update_resume"] : []), ...(allowedFileRoots.length ? ["file_read"] : [])];
+  const available = ["system_info", "system_monitor", "process_list", "service_status", "app_status", "admin_status", "pc_preflight", "storage_check", "runtime_check", "installation_plan", "pc_full_audit", "pc_gpu_audit", "pc_storage_audit", "pc_memory_audit", "pc_install_diagnostics", "pc_readiness_report", "pc_performance_advice", "mobile_setup_status", ...(updaterKey ? ["local_ai_runtime_diagnostics", "local_ai_acceptance_prepare", "local_ai_acceptance_run", "local_ai_acceptance_status", "pc_maintenance_preview", "pc_maintenance_apply", "pc_maintenance_status", "local_ai_install_status", "local_ai_health", "model_status", "local_ai_install_prepare", "local_ai_install_resume", "local_ai_repair", "update_status", "update_apply", "update_resume"] : []), ...(allowedFileRoots.length ? ["file_read"] : [])];
   const safeGpu = async () => {
     try { return await readNvidia(); } catch { return { status: "unavailable", reason: "gpu_inventory_failed", gpus: [] }; }
   };
@@ -756,6 +815,24 @@ export function createWindowsToolRegistry({ allowedFileRoots = [], runWindowsQue
       if (name === "system_monitor") return collectWindowsMonitoring({ readSystem: () => runWindowsQuery(name, params), readGpu: readNvidia });
       if (["pc_preflight", "storage_check", "runtime_check"].includes(name)) return readModelCheck(name);
       if (["pc_full_audit", "pc_gpu_audit", "pc_storage_audit", "pc_memory_audit", "pc_install_diagnostics"].includes(name)) return readPcAudit(name);
+      if (name === "mobile_setup_status") {
+        const observed = await runWindowsQuery(name, {}).catch(() => null);
+        const bool = value => typeof value === "boolean" ? value : null;
+        const enumValue = (value, allowed) => allowed.includes(value) ? value : "unavailable";
+        return {
+          status: observed && isRecord(observed) ? "observed" : "unavailable",
+          package_files_present: bool(observed?.package_files_present),
+          task_state: enumValue(observed?.task_state, ["Ready", "Running", "Queued", "Disabled", "not_found"]),
+          task_configuration_matches: bool(observed?.task_configuration_matches),
+          task_last_result: Number.isInteger(observed?.task_last_result) && observed.task_last_result >= 0 &&
+            observed.task_last_result <= 4294967295 ? observed.task_last_result : null,
+          port_state: enumValue(observed?.port_state, ["not_listening", "loopback_listening", "unexpected_bind"]),
+          original_user_key: "not_checked",
+          package_integrity: "not_checked",
+          listener_identity: "not_checked",
+          inference: "not_checked",
+        };
+      }
       if (name === "pc_readiness_report") {
         const names = ["pc_full_audit", "pc_gpu_audit", "pc_storage_audit", "pc_memory_audit", "pc_install_diagnostics"];
         const outcomes = await Promise.allSettled(names.map(readPcAudit));

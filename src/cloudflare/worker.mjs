@@ -16,7 +16,7 @@ export const TOOL_SCOPES = Object.freeze({
   pc_full_audit: "qwen:read", pc_gpu_audit: "qwen:read",
   pc_storage_audit: "qwen:read", pc_memory_audit: "qwen:read",
   pc_install_diagnostics: "qwen:read", pc_readiness_report: "qwen:read",
-  pc_performance_advice: "qwen:read",
+  pc_performance_advice: "qwen:read", mobile_setup_status: "qwen:read",
   pc_maintenance_preview: "qwen:read", pc_maintenance_status: "qwen:read",
   pc_maintenance_apply: "qwen:maintenance",
   local_ai_install_status: "qwen:read", local_ai_health: "qwen:read", model_status: "qwen:read",
@@ -201,7 +201,7 @@ export class QwenOAuthState extends DurableObject {
               Object.keys(args).join() !== "operation" || !["prepare", "repair"].includes(args.operation))
             return json(400, { error: "invalid_local_ai_request" });
         }
-        if (["local_ai_acceptance_prepare", "local_ai_acceptance_status", "local_ai_runtime_diagnostics"].includes(message.params.name)) {
+        if (["local_ai_acceptance_prepare", "local_ai_acceptance_status", "local_ai_runtime_diagnostics", "mobile_setup_status"].includes(message.params.name)) {
           const args = message.params.arguments;
           if (!args || Array.isArray(args) || typeof args !== "object" || Object.keys(args).length) return json(400, { error: "invalid_acceptance_request" });
         }

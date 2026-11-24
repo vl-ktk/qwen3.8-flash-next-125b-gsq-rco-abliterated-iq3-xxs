@@ -1,3 +1,12 @@
+## MCP mobile setup tools — source checkpoint 24.11.2026
+
+- Added the read-only mobile_setup_status tool to the Windows registry and Cloudflare read scope, with a fixed zero-argument PowerShell query. Reports package file presence (NOT integrity), scheduled-task state/configuration shape (NOT original-user trust), and port 18767 bind state (NOT process identity). Never reads a key or starts anything. Unavailable observations remain unknown. Added registry, static-query and gateway regressions; updated exact tool-list fixtures.
+- This is the first implementation step, not installed or deployed. New production release/version must be assigned only after the complete tool set is implemented and verified. Current ALEX remains 0.18.65, MCP deployment 8509dde5-bf9c-43a6-b1ae-e0608d50bcba, mobile Worker 7ee69880-4b03-4361-ad8f-5c77d4b44633 disabled for external access.
+- Remaining write tools must use a dedicated, fixed original-user workflow with separately authenticated authorization, no arbitrary scripts/paths/credentials in MCP arguments or output. Reuse installed provision/sync/startup scripts, not the CUDA acceptance or model installer jobs for unrelated operations. Key sync still requires a securely provided scoped Cloudflare credential or a deliberately designed, reviewed pairing protocol; do not assume the current service has that credential. Do not register/start arbitrary scheduled tasks via an elevated remote shell. Add native tests and fresh release/rollback checks before deployment.
+- New status tool CI pending; no live ALEX tests of it, no current key/ACL/port confirmation, no secret changes or GPU load.
+
+---
+
 ## Следующая операция — original-user pairing (24.11.2026)
 
 Read-only перепроверка 17:29:50 UTC: ALEX online, KTK 0.18.65 installed; Tunnel healthy (4 connections). Mobile Worker существует, общий ключ отсутствует, workers.dev и previews отключены. Доступные MCP операции не поддерживают запуск установленных mobile provisioning scripts. Не требуется новый пакет или повторная загрузка модели.
