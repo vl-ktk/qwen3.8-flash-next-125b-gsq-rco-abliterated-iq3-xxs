@@ -11,6 +11,8 @@ import { markKtkUpdateStage, createKtkStageAdapter } from "./pc-updater-staging.
 import { createLocalAiRemoteController, inspectKtkUserTask, queueKtkLocalAiJob,
   validateLocalAiPrepare, validateLocalAiConfirm } from "./local-ai-remote.mjs";
 import { createAcceptanceController, queueKtkAcceptanceJob, validateAcceptanceConfirmation } from "./local-ai-acceptance-remote.mjs";
+import { createMobileSetupController, validateMobileSetupPreview, validateMobileSetupConfirmation } from "./mobile-setup-remote.mjs";
+import { inspectKtkMobileSetupTask, queueKtkMobileSetupJob } from "./mobile-setup-native.mjs";
 
 const exec = promisify(execFile);
 const VERSION = /^0\.18\.[1-9]\d{0,3}$/;
@@ -71,25 +73,27 @@ export function signUpdateRequest(keyText, method, route, body = "", now = Date.
 export async function callLocalUpdater(action, offer, { keyText, fetcher = fetch, port = 18765 } = {}) {
   if (!["update", "status", "resume", "maintenance_preview", "maintenance_apply", "maintenance_status",
     "local_ai_status", "local_ai_preview", "local_ai_install", "local_ai_repair",
-    "acceptance_status", "acceptance_preview", "acceptance_run", "runtime_diagnostics"].includes(action)) fail("unknown_update_action");
+    "acceptance_status", "acceptance_preview", "acceptance_run", "runtime_diagnostics", "mobile_job_status", "mobile_setup_preview", "mobile_setup_run"].includes(action)) fail("unknown_update_action");
   if (typeof keyText !== "string") fail("updater_not_configured");
   const route = ({ update: "/v1/update", status: "/v1/status", resume: "/v1/resume",
     maintenance_preview: "/v1/maintenance/preview", maintenance_apply: "/v1/maintenance/apply",
     maintenance_status: "/v1/maintenance/status", local_ai_status: "/v1/local-ai/status",
     local_ai_preview: "/v1/local-ai/preview", local_ai_install: "/v1/local-ai/install", local_ai_repair: "/v1/local-ai/repair",
-    acceptance_status: "/v1/cuda-acceptance/status", acceptance_preview: "/v1/cuda-acceptance/preview", acceptance_run: "/v1/cuda-acceptance/run", runtime_diagnostics: "/v1/cuda-acceptance/diagnose" })[action];
+    acceptance_status: "/v1/cuda-acceptance/status", acceptance_preview: "/v1/cuda-acceptance/preview", acceptance_run: "/v1/cuda-acceptance/run", runtime_diagnostics: "/v1/cuda-acceptance/diagnose", mobile_job_status: "/v1/mobile-setup/status", mobile_setup_preview: "/v1/mobile-setup/preview", mobile_setup_run: "/v1/mobile-setup/run" })[action];
   const body = action === "update" ? JSON.stringify(validateUpdateOffer(offer)) :
     action === "maintenance_preview" ? JSON.stringify(validateMaintenancePreview(offer)) :
       action === "maintenance_apply" ? JSON.stringify(validateMaintenanceApply(offer)) :
         action === "local_ai_preview" ? JSON.stringify(validateLocalAiPrepare(offer)) :
           ["local_ai_install", "local_ai_repair"].includes(action) ? JSON.stringify(validateLocalAiConfirm(offer)) :
-            action === "acceptance_run" ? JSON.stringify(validateAcceptanceConfirmation(offer)) : "";
-  const method = ["status", "maintenance_status", "local_ai_status", "acceptance_status"].includes(action) ? "GET" : "POST";
+            action === "acceptance_run" ? JSON.stringify(validateAcceptanceConfirmation(offer)) :
+              action === "mobile_setup_preview" ? JSON.stringify(validateMobileSetupPreview(offer)) :
+                action === "mobile_setup_run" ? JSON.stringify(validateMobileSetupConfirmation(offer)) : "";
+  const method = ["status", "maintenance_status", "local_ai_status", "acceptance_status", "mobile_job_status"].includes(action) ? "GET" : "POST";
   const response = await fetcher(`http://127.0.0.1:${port}${route}`, {
     method, redirect: "error", body: body || undefined,
     headers: signUpdateRequest(keyText, method, route, body),
-    signal: AbortSignal.timeout(["maintenance_apply", "local_ai_install", "local_ai_repair", "acceptance_run", "runtime_diagnostics"].includes(action) ? 45000 :
-      ["maintenance_preview", "local_ai_preview", "acceptance_preview", "acceptance_status"].includes(action) ? 30000 : 4500),
+    signal: AbortSignal.timeout(["maintenance_apply", "local_ai_install", "local_ai_repair", "acceptance_run", "runtime_diagnostics", "mobile_setup_run"].includes(action) ? 110000 :
+      ["maintenance_preview", "local_ai_preview", "acceptance_preview", "acceptance_status", "mobile_setup_preview", "mobile_job_status"].includes(action) ? 90000 : 4500),
   }).catch(() => fail("updater_unavailable"));
   if (!response.ok) fail("updater_unavailable");
   return response.json().catch(() => fail("updater_unavailable"));
@@ -188,25 +192,57 @@ export async function applyVerifiedRelease(offer, { updaterRoot, dataRoot, stage
 export function createUpdaterServer({ keyText, port = 18765, host = "127.0.0.1", apply = applyVerifiedRelease,
   updaterRoot, dataRoot, statusFile = path.join(dataRoot, "status.json"), initialStatus = { status: "idle" },
   checkUser = async () => null, resumeUser = async () => ({ status: "waiting_for_login" }),
-  pcMaintenance = null, pcLocalAi = null, pcAcceptance = null } = {}) {
+  pcMaintenance = null, pcLocalAi = null, pcAcceptance = null, pcMobile = null } = {}) {
   if (host !== "127.0.0.1" || !Number.isInteger(port) || port < 0 || port > 65535) fail("invalid_updater_bind");
   const verify = createOriginVerifier(keyText);
   let state = initialStatus;
+  let mutationInProgress = false;
   const report = async next => { state = { ...next, at: new Date().toISOString() }; await writeFile(statusFile, JSON.stringify(state), { mode: 0o600 }); };
   const server = createServer(async (req, res) => {
     const reply = (code, data) => { res.writeHead(code, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify(data)); };
+    let holdsMutation = false;
     try {
       if (req.headers.host !== `127.0.0.1:${server.address().port}` || req.headers.origin) return reply(403, { error: "forbidden" });
       if (!["/v1/update", "/v1/status", "/v1/resume", "/v1/maintenance/preview", "/v1/maintenance/apply", "/v1/maintenance/status",
         "/v1/local-ai/status", "/v1/local-ai/preview", "/v1/local-ai/install", "/v1/local-ai/repair",
-        "/v1/cuda-acceptance/status", "/v1/cuda-acceptance/preview", "/v1/cuda-acceptance/run", "/v1/cuda-acceptance/diagnose"].includes(req.url)) return reply(404, { error: "not_found" });
-      const method = ["/v1/status", "/v1/maintenance/status", "/v1/local-ai/status", "/v1/cuda-acceptance/status"].includes(req.url) ? "GET" : "POST";
+        "/v1/cuda-acceptance/status", "/v1/cuda-acceptance/preview", "/v1/cuda-acceptance/run", "/v1/cuda-acceptance/diagnose", "/v1/mobile-setup/status", "/v1/mobile-setup/preview", "/v1/mobile-setup/run"].includes(req.url)) return reply(404, { error: "not_found" });
+      const method = ["/v1/status", "/v1/maintenance/status", "/v1/local-ai/status", "/v1/cuda-acceptance/status", "/v1/mobile-setup/status"].includes(req.url) ? "GET" : "POST";
       if (req.method !== method) return reply(405, { error: "method_not_allowed" });
       let size = 0;
       const parts = [];
       for await (const chunk of req) { size += chunk.length; if (size > MAX_REQUEST) return reply(413, { error: "too_large" }); parts.push(chunk); }
       const raw = Buffer.concat(parts);
       if (!verify(req.headers, method, req.url, raw)) return reply(403, { error: "denied" });
+      // Serialize authenticated mutating requests when mobile setup is configured.
+      // Read-only queries remain available while a job is running.
+      if (pcMobile && method === "POST") {
+        if (mutationInProgress) return reply(409, { error: "updater_busy" });
+        mutationInProgress = true;
+        holdsMutation = true;
+      }
+      if (req.url.startsWith("/v1/mobile-setup/")) {
+        if (!pcMobile) return reply(503, { error: "mobile_setup_not_configured" });
+        try {
+          if (req.url.endsWith("/status")) {
+            if (raw.length) return reply(400, { error: "invalid_arguments" });
+            return reply(200, await pcMobile.status());
+          }
+          if (["running", "user_pending", "user_failed"].includes(state.status) ||
+              pcMaintenance?.isBusy?.() || pcLocalAi?.isBusy?.() || pcAcceptance?.isBusy?.())
+            return reply(409, { error: "mobile_setup_busy" });
+          if (pcLocalAi && ["running","Running","Queued"].includes((await pcLocalAi.status()).job_status))
+            return reply(409, { error: "mobile_setup_busy" });
+          if (pcAcceptance && ["Running","Queued"].includes((await pcAcceptance.status()).task_state))
+            return reply(409, { error: "mobile_setup_busy" });
+          const payload = JSON.parse(raw.toString("utf8"));
+          if (req.url.endsWith("/preview")) return reply(200, await pcMobile.preview(validateMobileSetupPreview(payload)));
+          return reply(200, await pcMobile.run(validateMobileSetupConfirmation(payload)));
+        } catch (error) {
+          return reply(409, { error: /^mobile_setup_[a-z0-9_]{1,80}$/.test(error?.code ?? "") ? error.code : "mobile_setup_unavailable" });
+        }
+      }
+      if (pcMobile && method === "POST" && (pcMobile.isBusy() || (await pcMobile.status()).pending === true))
+        return reply(409, { error: "mobile_setup_busy" });
       if (req.url.startsWith("/v1/cuda-acceptance/")) {
         if (!pcAcceptance) return reply(503, { error: "acceptance_not_configured" });
         try {
@@ -295,6 +331,7 @@ export function createUpdaterServer({ keyText, port = 18765, host = "127.0.0.1",
         }),
       ).catch(() => { state = { status: "failed", code: "status_unavailable" }; });
     } catch { if (!res.writableEnded) reply(400, { error: "invalid_request" }); }
+    finally { if (holdsMutation) mutationInProgress = false; }
   });
   return server;
 }
@@ -371,8 +408,10 @@ export async function runUpdaterService() {
   const pcLocalAi = createLocalAiRemoteController({ inspect: inspectKtkUserTask,
     queue: job => queueKtkLocalAiJob(job, { dataRoot }) });
   const pcAcceptance = createAcceptanceController({ queue: job => queueKtkAcceptanceJob(job, { dataRoot }) });
+  const pcMobile = createMobileSetupController({ inspect: inspectKtkMobileSetupTask,
+    queue: job => queueKtkMobileSetupJob(job, { dataRoot }) });
   const server = createUpdaterServer({ keyText, updaterRoot, dataRoot, initialStatus,
-    checkUser: inspectFixedUserTask, resumeUser: runFixedUserTask, pcMaintenance, pcLocalAi, pcAcceptance });
+    checkUser: inspectFixedUserTask, resumeUser: runFixedUserTask, pcMaintenance, pcLocalAi, pcAcceptance, pcMobile });
   await new Promise((resolve, reject) => { server.once("error", reject); server.listen(18765, "127.0.0.1", resolve); });
   process.stdout.write("KTK update service ready on loopback\n");
 }

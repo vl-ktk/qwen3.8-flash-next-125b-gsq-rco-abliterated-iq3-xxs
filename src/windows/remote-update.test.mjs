@@ -396,3 +396,28 @@ test("explicit acceptance routes require HMAC and block update races while GPU t
   assert.equal((await fetch(base + route, { method: "POST", body, headers: signUpdateRequest(keyText, "POST", route, body) })).status, 409);
   assert.equal(calls, 3);
 });
+
+test("fixed mobile routes are authenticated, validate args and block update while pending", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "ktk-mobile-http-"));
+  const keyText = randomBytes(32).toString("base64url");
+  let calls = 0, pending = false;
+  const server = createUpdaterServer({ keyText, dataRoot: dir, port: 0,
+    pcMobile: { isBusy: () => false, status: async () => ({ pending }),
+      preview: async ({ operation }) => { calls++; return { status: "planned", operation }; },
+      run: async () => { calls++; pending = true; return { status: "queued", completion_verified: false }; } },
+    apply: async () => { throw Error("must not update during mobile setup"); } });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const port = server.address().port, base = "http://127.0.0.1:" + port;
+  t.after(async () => { await new Promise(resolve => server.close(resolve)); await rm(dir, { recursive: true, force: true }); });
+  assert.equal((await fetch(base + "/v1/mobile-setup/run", { method: "POST", body: "{}" })).status, 403);
+  assert.equal(calls, 0);
+  await assert.rejects(callLocalUpdater("mobile_setup_preview", { operation: "provision_key", command: "whoami" }, { port, keyText }), /invalid_operation/);
+  assert.equal((await callLocalUpdater("mobile_setup_preview", { operation: "provision_key" }, { port, keyText })).operation, "provision_key");
+  const id = "a".repeat(32);
+  await assert.rejects(callLocalUpdater("mobile_setup_run", { plan_id: id, confirmation: "yes" }, { port, keyText }), /confirmation_required/);
+  assert.equal((await callLocalUpdater("mobile_setup_run", { plan_id: id, confirmation: "CONFIRM KTK MOBILE SETUP " + id }, { port, keyText })).completion_verified, false);
+  assert.equal((await callLocalUpdater("mobile_job_status", {}, { port, keyText })).pending, true);
+  const route = "/v1/update", body = "{}";
+  assert.equal((await fetch(base + route, { method: "POST", body, headers: signUpdateRequest(keyText, "POST", route, body) })).status, 409);
+  assert.equal(calls, 2);
+});

@@ -1111,3 +1111,22 @@ test("mobile setup status is read-only, authenticated and accepts no arguments",
   assert.equal((await f.mcp("forged", "tools/call", request)).status, 401);
   assert.equal(f.calls.length, 1);
 });
+
+test("mobile setup requires separately granted OAuth scope and fixed action schema", async t => {
+  const f = await fixture(t);
+  const read = await f.login();
+  const old = await f.login({ scope: "qwen:read qwen:localai:install qwen:update qwen:maintenance" });
+  const mobile = await f.login({ scope: "qwen:read qwen:mobile:setup" });
+  const id = "a".repeat(32);
+  const requests = [
+    { name: "mobile_setup_prepare", arguments: { operation: "provision_key" } },
+    { name: "mobile_setup_run", arguments: { plan_id: id, confirmation: "CONFIRM KTK MOBILE SETUP " + id } },
+    { name: "mobile_setup_job_status", arguments: {} },
+  ];
+  for (const request of requests) {
+    for (const grant of [read, old]) assert.equal((await f.mcp(grant.access_token, "tools/call", request)).status, 403);
+    assert.equal((await f.mcp(mobile.access_token, "tools/call", { ...request, arguments: { ...request.arguments, command: "whoami" } })).status, 400);
+    assert.equal((await f.mcp(mobile.access_token, "tools/call", request)).status, 200);
+  }
+  assert.equal(f.calls.length, 3);
+});

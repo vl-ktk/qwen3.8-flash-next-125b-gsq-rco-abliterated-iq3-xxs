@@ -305,3 +305,18 @@ test("mobile setup uses only fixed PowerShell observations and never a provision
       return { stdout: "{}" };
     } });
 });
+
+test("mobile setup tools use only fixed updater routes and strict schemas", async () => {
+  const calls = [];
+  const registry = createWindowsToolRegistry({ updaterKey: "test-key", updater: async (action, args) => { calls.push({ action, args }); return { ok: true }; } });
+  const id = "a".repeat(32), args = { plan_id: id, confirmation: "CONFIRM KTK MOBILE SETUP " + id };
+  for (const name of ["mobile_setup_prepare","mobile_setup_run","mobile_setup_job_status"]) assert.equal(registry.has(name), true);
+  await registry.call("mobile_setup_prepare", { operation: "inspect_key" });
+  await registry.call("mobile_setup_run", args);
+  await registry.call("mobile_setup_job_status", {});
+  assert.deepEqual(calls, [{ action: "mobile_setup_preview", args: { operation: "inspect_key" } }, { action: "mobile_setup_run", args }, { action: "mobile_job_status", args: {} }]);
+  await assert.rejects(registry.call("mobile_setup_prepare", { operation: "sync_key", token: "secret" }), /invalid_operation/);
+  await assert.rejects(registry.call("mobile_setup_run", { ...args, command: "whoami" }), /confirmation_required/);
+  await assert.rejects(registry.call("mobile_setup_job_status", { path: "C:/Users" }), /invalid_arguments/);
+  assert.equal(calls.length, 3);
+});

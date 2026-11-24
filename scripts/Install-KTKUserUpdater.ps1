@@ -10,7 +10,7 @@ $source = Split-Path -Parent $MyInvocation.MyCommand.Path
 $runtimeNeeded = @('local-ai-setup.mjs','strata-installer.mjs','strata-runtime.lock.json',
     'sc117-model.mjs','sc117-model.lock.json','sc117-inference.mjs','windows-tools.mjs',
     'monitoring.mjs','administration.mjs','model-preflight.mjs','pc-diagnostics.mjs',
-    'remote-update.mjs','local-ai-remote.mjs','local-ai-acceptance-remote.mjs','pc-maintenance.mjs','pc-updater-staging.mjs','origin-auth.mjs',
+    'remote-update.mjs','local-ai-remote.mjs','local-ai-acceptance-remote.mjs','mobile-setup-remote.mjs','mobile-setup-native.mjs','pc-maintenance.mjs','pc-updater-staging.mjs','origin-auth.mjs',
     'sc117-lifecycle.mjs','local-chat.mjs','local-chat-ui.mjs','sc117-acceptance.mjs')
 foreach ($file in (@('bin\node.exe','Run-KTKUserUpdate.mjs','Run-KTKLocalAIJob.mjs','Run-KTKCUDAAcceptance.mjs',
     'Start-KTKLocalChat.mjs','Start-KTKLocalChat.cmd','Register-KTKCUDAAcceptance.ps1') + @($runtimeNeeded | ForEach-Object { 'runtime\' + $_ }))) {

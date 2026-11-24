@@ -11,6 +11,7 @@ import { callLocalUpdater, validateUpdateOffer } from "./remote-update.mjs";
 import { validateMaintenancePreview, validateMaintenanceApply } from "./pc-maintenance.mjs";
 import { validateLocalAiPrepare, validateLocalAiConfirm } from "./local-ai-remote.mjs";
 import { validateAcceptanceConfirmation } from "./local-ai-acceptance-remote.mjs";
+import { validateMobileSetupPreview, validateMobileSetupConfirmation } from "./mobile-setup-remote.mjs";
 
 const execFileAsync = promisify(execFile);
 const MAX_READ = 32 * 1024;
@@ -487,6 +488,9 @@ function validate(name, args) {
     if (keys.length) throw safeError("invalid_arguments");
     return {};
   }
+  if (name === "mobile_setup_prepare") return validateMobileSetupPreview(args);
+  if (name === "mobile_setup_run") return validateMobileSetupConfirmation(args);
+  if (name === "mobile_setup_job_status") { if (keys.length) throw safeError("invalid_arguments"); return {}; }
   if (name === "local_ai_acceptance_run") return validateAcceptanceConfirmation(args);
   if (["system_info", "system_monitor", "admin_status", "pc_preflight", "storage_check", "runtime_check", "installation_plan", "pc_full_audit", "pc_gpu_audit", "pc_storage_audit", "pc_storage_mapping", "pc_memory_audit", "pc_install_diagnostics", "pc_user_task_status", "pc_oneshot_task_status", "mobile_setup_status", "pc_readiness_report", "pc_performance_advice", "pc_maintenance_status", "local_ai_install_status", "local_ai_health", "model_status", "update_status", "update_resume"].includes(name)) {
     if (keys.length) throw safeError("invalid_arguments");
@@ -657,6 +661,21 @@ const DEFINITIONS = Object.freeze({
     inputSchema: { type: "object", properties: { plan_id: { type: "string", pattern: "^[a-f0-9]{32}$" }, confirmation: { type: "string", pattern: "^CONFIRM KTK LOCAL AI [a-f0-9]{32}$" } }, required: ["plan_id", "confirmation"], additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
   },
+  mobile_setup_prepare: {
+    name: "mobile_setup_prepare", description: "Plan one fixed original-user mobile action (inspect key, create if absent, request listener start). No key output, no model load or Cloudflare changes. Separate owner approval required.",
+    inputSchema: { type: "object", properties: { operation: { type: "string", enum: ["inspect_key", "provision_key", "start_listener"] } }, required: ["operation"], additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false },
+  },
+  mobile_setup_run: {
+    name: "mobile_setup_run", description: "Queue exactly the mobile action from a fresh owner-confirmed plan in the fixed original-user task. No credentials, command or path accepted; no model load. Queued does not mean completed.",
+    inputSchema: { type: "object", properties: { plan_id: { type: "string", pattern: "^[a-f0-9]{32}$" }, confirmation: { type: "string", pattern: "^CONFIRM KTK MOBILE SETUP [a-f0-9]{32}$" } }, required: ["plan_id", "confirmation"], additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+  },
+  mobile_setup_job_status: {
+    name: "mobile_setup_job_status", description: "Read the correlated original-user mobile setup job receipt. No key values, sync proof or independent listener identity. Does not start a task.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+  },
   local_ai_acceptance_prepare: {
     name: "local_ai_acceptance_prepare", description: "Read-only plan for separately owner-approved CUDA inference and two manual local-chat load/generate/unload acceptance cycles. Does not start a model.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
@@ -741,7 +760,7 @@ async function readAllowedFile(filePath, roots) {
 export function createWindowsToolRegistry({ allowedFileRoots = [], runWindowsQuery = runPowerShellQuery, readNvidia = queryNvidiaGpus, identityConfigured = false,
   updater = callLocalUpdater, updaterKey = null } = {}) {
   if (!Array.isArray(allowedFileRoots) || allowedFileRoots.some(root => typeof root !== "string" || !path.isAbsolute(root))) throw safeError("invalid_file_roots");
-  const available = ["system_info", "system_monitor", "process_list", "service_status", "app_status", "admin_status", "pc_preflight", "storage_check", "runtime_check", "installation_plan", "pc_full_audit", "pc_gpu_audit", "pc_storage_audit", "pc_memory_audit", "pc_install_diagnostics", "pc_readiness_report", "pc_performance_advice", "mobile_setup_status", ...(updaterKey ? ["local_ai_runtime_diagnostics", "local_ai_acceptance_prepare", "local_ai_acceptance_run", "local_ai_acceptance_status", "pc_maintenance_preview", "pc_maintenance_apply", "pc_maintenance_status", "local_ai_install_status", "local_ai_health", "model_status", "local_ai_install_prepare", "local_ai_install_resume", "local_ai_repair", "update_status", "update_apply", "update_resume"] : []), ...(allowedFileRoots.length ? ["file_read"] : [])];
+  const available = ["system_info", "system_monitor", "process_list", "service_status", "app_status", "admin_status", "pc_preflight", "storage_check", "runtime_check", "installation_plan", "pc_full_audit", "pc_gpu_audit", "pc_storage_audit", "pc_memory_audit", "pc_install_diagnostics", "pc_readiness_report", "pc_performance_advice", "mobile_setup_status", ...(updaterKey ? ["mobile_setup_prepare", "mobile_setup_run", "mobile_setup_job_status", "local_ai_runtime_diagnostics", "local_ai_acceptance_prepare", "local_ai_acceptance_run", "local_ai_acceptance_status", "pc_maintenance_preview", "pc_maintenance_apply", "pc_maintenance_status", "local_ai_install_status", "local_ai_health", "model_status", "local_ai_install_prepare", "local_ai_install_resume", "local_ai_repair", "update_status", "update_apply", "update_resume"] : []), ...(allowedFileRoots.length ? ["file_read"] : [])];
   const safeGpu = async () => {
     try { return await readNvidia(); } catch { return { status: "unavailable", reason: "gpu_inventory_failed", gpus: [] }; }
   };
@@ -786,6 +805,11 @@ export function createWindowsToolRegistry({ allowedFileRoots = [], runWindowsQue
     async call(name, args) {
       if (!available.includes(name)) throw safeError("unknown_tool");
       const params = validate(name, args);
+      if (["mobile_setup_prepare", "mobile_setup_run", "mobile_setup_job_status"].includes(name)) {
+        if (!updaterKey) throw safeError("mobile_setup_not_configured");
+        const action = name === "mobile_setup_prepare" ? "mobile_setup_preview" : name === "mobile_setup_run" ? "mobile_setup_run" : "mobile_job_status";
+        return updater(action, params, { keyText: updaterKey });
+      }
       if (["local_ai_acceptance_prepare", "local_ai_acceptance_run", "local_ai_acceptance_status", "local_ai_runtime_diagnostics"].includes(name)) {
         if (!updaterKey) throw safeError("acceptance_not_configured");
         const action = name === "local_ai_runtime_diagnostics" ? "runtime_diagnostics" : name === "local_ai_acceptance_prepare" ? "acceptance_preview" : name === "local_ai_acceptance_run" ? "acceptance_run" : "acceptance_status";

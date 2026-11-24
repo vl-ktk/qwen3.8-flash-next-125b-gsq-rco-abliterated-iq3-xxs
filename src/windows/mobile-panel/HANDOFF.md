@@ -1,3 +1,11 @@
+## Mobile setup end-to-end routing checkpoint — 24.11.2026
+
+- Exact previous head f952ca28feb04d45a8432b30ed5155f15d6afb46: Edge CI 45466679311 SUCCESS; Windows CI 45466679419 SUCCESS. ALEX online at 20:35:32 UTC, KTK .65 installed.
+- Source wiring added: authenticated loopback Updater status/preview/run routes, native controller+queue integration, Windows MCP mobile_setup_prepare/mobile_setup_run/mobile_setup_job_status, new explicitly consented OAuth qwen:mobile:setup scope and Edge argument checks. Existing grants cannot invoke new operations. Added HTTP, registry, edge regression tests. Added both modules and fixed runner/registrar to staged package, updated fixture manifest counts and runtime dependency copy lists. No live registration, consent grant or deployment.
+- Remaining before release: versioned original-user runner migration/registration through verified update; inspect actual read rights of package and protected parent directories, resolve without exporting secret or weakening existing auth; review cross-task concurrency; complete secure key sync, release gates and plugin tool discovery. Do not reuse published .65 tag. New CI not yet confirmed; source-only staged candidate, not a usable live MCP tool. No changes to Windows, secrets or live Workers. Source rollback f952ca28feb04d45a8432b30ed5155f15d6afb46, live .65 and Workers unchanged.
+
+---
+
 ## Mobile setup native queue checkpoint — 24.11.2026
 
 - Previous head efa881c334d08e3b8449163adef0a130468587bd: Edge CI 45463000098 SUCCESS; Windows CI 45463000066 FAILED in new registration fixture only (mobile_setup_task_lookup_failed, job 138690357986). ALEX online 19:04:59 UTC, .65.

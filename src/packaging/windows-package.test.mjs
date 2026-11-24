@@ -20,7 +20,7 @@ async function fixture(t) {
   await mkdir(path.join(sourceRoot, "src/windows"), { recursive: true });
   await mkdir(path.join(sourceRoot, "scripts"), { recursive: true });
   await mkdir(path.join(sourceRoot, "config"), { recursive: true });
-  for (const name of ["admin-cli", "administration", "device-identity", "device-bootstrap", "device-enrollment", "device-selftest", "device-revocation", "emergency-lock", "main", "mcp-server", "model-preflight", "pc-diagnostics", "pc-maintenance", "pc-updater-staging", "monitoring", "origin-auth", "windows-tools", "strata-installer", "sc117-model", "sc117-inference", "sc117-lifecycle", "local-chat", "local-chat-ui", "mobile-chat-origin", "mobile-chat-store", "local-ai-setup", "local-ai-remote", "local-ai-acceptance-remote", "sc117-acceptance", "remote-update"]) {
+  for (const name of ["admin-cli", "administration", "device-identity", "device-bootstrap", "device-enrollment", "device-selftest", "device-revocation", "emergency-lock", "main", "mcp-server", "model-preflight", "pc-diagnostics", "pc-maintenance", "pc-updater-staging", "monitoring", "origin-auth", "windows-tools", "strata-installer", "sc117-model", "sc117-inference", "sc117-lifecycle", "local-chat", "local-chat-ui", "mobile-chat-origin", "mobile-chat-store", "local-ai-setup", "local-ai-remote", "local-ai-acceptance-remote", "sc117-acceptance", "mobile-setup-remote", "mobile-setup-native", "remote-update"]) {
     await writeFile(path.join(sourceRoot, `src/windows/${name}.mjs`), `export const ${name.replace(/-/g, "_")} = true;\n`);
   }
   await mkdir(path.join(sourceRoot, "src/windows/mobile-panel"), { recursive: true });
@@ -49,6 +49,8 @@ async function fixture(t) {
   await writeFile(path.join(sourceRoot, "scripts/Run-KTKLocalAIJob.mjs"), "export const localAiUserJob = true;\n");
   await writeFile(path.join(sourceRoot, "scripts/Run-KTKCUDAAcceptance.mjs"), "export const explicitAcceptance = true;\n");
   await writeFile(path.join(sourceRoot, "scripts/Register-KTKCUDAAcceptance.ps1"), "# demand-only limited-user task, no execution\n");
+  await writeFile(path.join(sourceRoot, "scripts/Run-KTKMobileSetup.mjs"), "export const mobileSetup = true;\n");
+  await writeFile(path.join(sourceRoot, "scripts/Register-KTKMobileSetup.ps1"), "# fixed original-user mobile setup\n");
   await writeFile(path.join(sourceRoot, "scripts/Apply-KTKUnifiedRelease.ps1"), "# fixed verified release transaction\n");
   await writeFile(path.join(sourceRoot, "scripts/Sync-KTKUserRunner.ps1"), "# fixed task runner sync\n");
   await writeFile(path.join(sourceRoot, "scripts/Run-KTKRemoteUpdate.ps1"), "# fixed privileged update\n");
@@ -101,8 +103,8 @@ test("step 15 payload is reproducible, manifest-verified, without secrets or ins
   assert.equal(result.sha256, await sha256File(f.outFile));
   assert.equal((await readFile(f.outFile + ".sha256", "utf8")).trim(), `${result.sha256}  ${path.basename(f.outFile)}`);
   const zipFiles = (await run("unzip", ["-Z1", f.outFile])).stdout.trim().split("\n");
-  assert.equal(zipFiles.length, 81);
-  for (const file of ["Run-KTKCUDAAcceptance.mjs", "Register-KTKCUDAAcceptance.ps1", "runtime/local-ai-acceptance-remote.mjs", "runtime/sc117-acceptance.mjs"]) {
+  assert.equal(zipFiles.length, 85);
+  for (const file of ["Run-KTKCUDAAcceptance.mjs", "Register-KTKCUDAAcceptance.ps1", "runtime/local-ai-acceptance-remote.mjs", "runtime/sc117-acceptance.mjs", "runtime/mobile-setup-remote.mjs", "runtime/mobile-setup-native.mjs", "Run-KTKMobileSetup.mjs", "Register-KTKMobileSetup.ps1"]) {
     assert.ok(zipFiles.includes(file));
     assert.ok(result.manifest.files.some(item => item.path === file));
   }
@@ -160,7 +162,7 @@ test("step 15 payload is reproducible, manifest-verified, without secrets or ins
   assert.equal(zipFiles.some(name => /(?:^|\/)\.env(?:$|\.)|\.test\.mjs$|key\.pem|private|\.git|token/i.test(name)), false);
   assert.doesNotMatch((await readZip(f.outFile, "README.txt")).toString("utf8"), /DO_NOT_BUNDLE_SECRET/);
   const manifest = JSON.parse(await readZip(f.outFile, "MANIFEST.json"));
-  assert.equal(manifest.files.length, 79);
+  assert.equal(manifest.files.length, 83);
   for (const record of manifest.files) assert.equal(fakeHash(await readZip(f.outFile, record.path)), record.sha256);
   await assert.rejects(() => buildWindowsPackage(f), /package_output_exists/);
   const other = { ...f, outFile: path.join(f.root, "out", "second.zip") };
