@@ -1,3 +1,16 @@
+## Актуальная контрольная точка — 24.11.2026 17:22 UTC
+
+- ALEX ONLINE: admin_status 17:20:41 UTC подтверждает KTK 0.18.65 installed, MCP ready, Windows service running. Tunnel healthy, 4 connections. update_status: updated 23.11 22:21:17 UTC; updater rotation и original-user runner sync .65 подтверждены.
+- Историческая реальная CUDA-приёмка уже после .65: attempt 88bf5aa87b3b87cd87fe3ee646349f9e, 23.11 22:25:49 UTC, status passed / verified_and_stopped, inference_verified:true, 6 asset SHA-256 verified, Strata 0.1.63 cuda13, два непустых ответа и выгрузки. GPU RTX 3090 Ti, 23270/24564 и 23238/24564 MiB, RAM 50.9 GiB. Кириллица второго ответа в отчёте отображена с ошибкой кодировки; не считать восстановленный текст новым результатом. independent_verification:false; максимальный контекст 262144 не подтверждён.
+- Сегодня original-user installation status сообщает local_ai_job_invalid_or_expired (16:38:44 UTC), загрузка модели unknown. Все три KTK-службы Running/Automatic, Strata process list empty; RAM used 14.99%, NVIDIA telemetry unavailable (nvidia_internal_driver_error). Windows pending_reboot=true; reboot/repair/download не запускались. Не считать stale job доказательством удаления модели; не перезаписывать успешную CUDA-приёмку.
+- GitHub main 8cb52e6381233fa9640f07fc3fa9959f6a24fb6a, PR #145 и #146 merged; Windows/Edge CI success, immutable release .65 published. Source mobile worker blob 2a19a92a33e4a208e6dabd787c470d9f07c17573.
+- Создан отдельный Worker qwen125b-mobile из указанного source. Deployment fc05e7bc-9d2c-4439-a2bb-5c69f58a0104, version 7ee69880-4b03-4361-ad8f-5c77d4b44633 (100%), 24.11 17:22:30 UTC. VPC binding QWEN_MOBILE_ORIGIN → 01a20a62-35f4-77f1-82f8-75ccfc2b5e6d; AUD/team/owner bindings взяты из ранее созданной owner-only Access конфигурации. Проверены одна allow policy / один email, без изменения Access. workers.dev=false, previews_enabled=false, QWEN_MOBILE_SHARED_KEY отсутствует; это закрытая подготовленная выкладка, не работающий сайт.
+- Existing MCP deployment 7f4f1e3d-dd07-4a63-83f4-3d1ddbaca495, version 8509dde5-bf9c-43a6-b1ae-e0608d50bcba (100%) НЕ менялся. Новый mobile Worker не имел предыдущей версии; безопасное состояние отката: оставить workers.dev и previews выключенными; не трогать MCP.
+- Следующий конкретный шаг: выполнить из оригинальной medium-integrity Windows сессии установленные Provision-KTKMobileKey.ps1 (сначала check-only; создать только если отсутствует), Sync-KTKMobileKey.ps1 (проверить, затем подтверждённая передача ключа в отдельный Worker без вывода секрета), Configure-KTKMobileStartup.ps1 (проверить; затем register/start). Проверить целостность установленного пакета, ACL и task, отсутствие auto-load. Доступные Qwen MCP tools не предоставляют вызов этих конкретных mobile scripts; не использовать произвольный remote execution или обход согласия. После безопасного pairing и проверки owner-only Access/JWT включить workers.dev, previews оставить выключенными. Реальный iPhone тест и отдельная актуальная проверка контекста остаются обязательными.
+- Ключи/права доступа на ALEX не изменялись, новая GPU генерация не запускалась. Прямое подключение к Windows подтверждено только доступными read-only MCP статусами; фактический mobile listener ещё не проверен.
+
+---
+
 # HANDOFF — Qwen 125B, мобильная панель iPhone
 Дата: 23.11.2026, Europe/Kyiv.
 
