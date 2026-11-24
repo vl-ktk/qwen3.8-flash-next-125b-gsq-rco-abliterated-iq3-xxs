@@ -1,3 +1,11 @@
+## Mobile setup original-user runner checkpoint — 24.11.2026
+
+- Previous exact-head b8ae078cb504 Windows CI 45453017941 and Edge CI 45453017721 SUCCESS. ALEX 17:52:48 UTC online, KTK .65 installed, MCP ready.
+- Added source-only dedicated Run-KTKMobileSetup.mjs with fixed inspect_key/provision_key/start_listener actions; validates expiry and request shape, original limited user, protected updater job ACL and non-reparse paths, package integrity, consumes attempt before mutation, verifies existing key instead of overwriting, uses fixed installed scripts. No sync token or secret enters request/receipt; listener start_requested is not proof of readiness. No GPU/download. Existing CUDA/installer tasks unchanged.
+- Six new offline regression tests, included in npm test and native Windows CI. Not yet run on live ALEX. Runner is intentionally NOT registered/packaged or callable remotely until controller, protected updater queue, task registration and versioned release gates are integrated. Key sync still needs separately authorized safe credential provisioning or reviewed pairing flow. No production changes; prior live Windows .65 and Workers remain intact.
+
+---
+
 ## MCP mobile setup tools — source checkpoint 24.11.2026
 
 - Added the read-only mobile_setup_status tool to the Windows registry and Cloudflare read scope, with a fixed zero-argument PowerShell query. Reports package file presence (NOT integrity), scheduled-task state/configuration shape (NOT original-user trust), and port 18767 bind state (NOT process identity). Never reads a key or starts anything. Unavailable observations remain unknown. Added registry, static-query and gateway regressions; updated exact tool-list fixtures.
