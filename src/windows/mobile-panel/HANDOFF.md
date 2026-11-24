@@ -1,3 +1,11 @@
+## Mobile release read-only package checkpoint — 25.11.2026
+
+- Previous candidate 69c075374d06f97938919c1c6e173a3508f5ce10: Edge CI 45509032177 FAILED only reported recovery gate test (Assert-KTKStaged.ps1 lacked .66); Windows CI 45509032039 still running at inspection. ALEX .65 online at 23:20:18 UTC.
+- Added .66 to recovery allowlist, preserved older versions. Fixed original-user runner to use only the existing approved immutable Updater/public/release-0.18.66 code copy instead of the inaccessible Program Files MCP tree. Verifies ACL ownership/no non-trusted write ACEs, reparse paths, version and complete package checksums before fixed actions. Startup accepts only existing installed path or exact .66 release path, requires verified key to register/start; status recognizes both fixed paths. No change to Windows ACLs, permissions, keys, secrets or services; no new public endpoint.
+- Remaining live blocker: ability of the original user to read the parent ACLs and release files is not proven. The new check deliberately fails closed if any parent is unreadable or writable by an untrusted principal; do not relax this check to force a successful result. Need native original-user access test and independently authorized key synchronization. Versioned startup path pins .66; a future update must explicitly migrate the task, not silently replace it. New CI pending. Not merged or released. Source rollback 69c075374d06f97938919c1c6e173a3508f5ce10; live .65 and Workers unchanged.
+
+---
+
 ## KTK 0.18.66 migration candidate — 25.11.2026
 
 - Previous 8ad1ad2e9bd392b19e686d49776045fb24785220: Windows source/native tests succeeded, both full CI failed at packaging assertion result.fileCount 85 !== 81 (runs 45482713227, 45482713243). Fixed stale expected count (85 ZIP, 83 manifest records). ALEX online 23:16:26 UTC, KTK .65.

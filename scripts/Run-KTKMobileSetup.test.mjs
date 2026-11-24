@@ -64,6 +64,10 @@ test("fixed PowerShell only checks or provisions a key or requests a limited lis
       assert.equal(options.shell, false);
       const script = Buffer.from(args.at(-1), "base64").toString("utf16le");
       assert.match(script, /Verify-KTKPackage\.ps1/);
+      assert.match(script, /release-0\.18\.66/);
+      assert.match(script, /Assert-MobilePackageTree/);
+      assert.match(script, /untrusted_package_acl/);
+      assert.doesNotMatch(script, /Set-Acl|icacls|ProgramFiles/);
       assert.match(script, /Provision-KTKMobileKey\.ps1'\) -CheckOnly/);
       assert.doesNotMatch(script, /Invoke-RestMethod|Sync-KTKMobileKey|Start-KTKLocalChat|\/api\/load/);
       assert.equal(script.includes(" -Create"), action === "provision_key");

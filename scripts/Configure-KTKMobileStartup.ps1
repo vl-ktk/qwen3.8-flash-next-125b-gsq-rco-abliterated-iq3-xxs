@@ -5,14 +5,41 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if ($Remove -and ($Register -or $Start)) { throw 'mobile_startup_action_conflict' }
 if ($CheckOnly -and ($Register -or $Start -or $Remove)) { throw 'mobile_startup_action_conflict' }
-$root = Join-Path $env:ProgramFiles 'KTK\QwenMCP'
-if ((Split-Path -Parent $MyInvocation.MyCommand.Path) -cne $root) { throw 'mobile_startup_installed_package_required' }
-foreach ($dir in @((Join-Path $env:ProgramFiles 'KTK'),$root,(Join-Path $root 'bin'),(Join-Path $root 'runtime'),(Join-Path $root 'runtime\mobile-panel'))) {
-    $item = Get-Item -LiteralPath $dir -Force
+$installed = Join-Path $env:ProgramFiles 'KTK\QwenMCP'
+$release = Join-Path $env:ProgramData 'KTK\Updater\public\release-0.18.66'
+$root = Split-Path -Parent $MyInvocation.MyCommand.Path
+if ($root -cne $installed -and $root -cne $release) { throw 'mobile_startup_installed_package_required' }
+$trusted=@('S-1-5-18','S-1-5-32-544')
+$writeMask=[long]([Security.AccessControl.FileSystemRights]::Write -bor [Security.AccessControl.FileSystemRights]::Delete -bor [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor [Security.AccessControl.FileSystemRights]::ChangePermissions -bor [Security.AccessControl.FileSystemRights]::TakeOwnership)
+function Assert-MobilePackageItem([string]$p) {
+    $i=Get-Item -LiteralPath $p -Force -ErrorAction Stop
+    if (($i.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'untrusted_package_link' }
+    $acl=Get-Acl -LiteralPath $p -ErrorAction Stop
+    if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cnotin $trusted) { throw 'untrusted_package_owner' }
+    foreach ($ace in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+        if ($ace.AccessControlType -eq 'Allow' -and (([long]$ace.FileSystemRights -band $writeMask) -ne 0) -and $ace.IdentityReference.Value -cnotin $trusted) { throw 'untrusted_package_acl' }
+    }
+}
+function Assert-MobilePackageTree([string]$p) {
+    Assert-MobilePackageItem $p
+    foreach ($child in (Get-ChildItem -LiteralPath $p -Force -ErrorAction Stop)) {
+        Assert-MobilePackageItem $child.FullName
+        if ($child.PSIsContainer) { Assert-MobilePackageTree $child.FullName }
+    }
+}
+if ($root -ceq $release) {
+    foreach ($p in @((Join-Path $env:ProgramData 'KTK'),(Join-Path $env:ProgramData 'KTK\Updater'),(Split-Path $release -Parent))) { Assert-MobilePackageItem $p }
+    Assert-MobilePackageTree $root
+    $manifest = Get-Content -LiteralPath (Join-Path $root 'MANIFEST.json') -Raw | ConvertFrom-Json
+    if ($manifest.schema -ne 1 -or $manifest.package_version -cne '0.18.66' -or $manifest.target -cne 'windows-x64') { throw 'mobile_package_version_invalid' }
+}
+foreach ($dir in @((Split-Path $root -Parent),$root,(Join-Path $root 'bin'),(Join-Path $root 'runtime'),(Join-Path $root 'runtime\mobile-panel'))) {
+    $item = Get-Item -LiteralPath $dir -Force -ErrorAction Stop
     if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'mobile_startup_directory_untrusted' }
 }
 & (Join-Path $root 'Verify-KTKPackage.ps1') | Out-Null
-& (Join-Path $root 'Provision-KTKMobileKey.ps1') -CheckOnly | Out-Null
+$keyState = & (Join-Path $root 'Provision-KTKMobileKey.ps1') -CheckOnly
+if (($Register -or $Start) -and $keyState -cne 'KTK_MOBILE_KEY_VERIFIED') { throw 'mobile_startup_key_unverified' }
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $node = Join-Path $root 'bin\node.exe'
 $entry = Join-Path $root 'runtime\mobile-panel\launcher.mjs'
