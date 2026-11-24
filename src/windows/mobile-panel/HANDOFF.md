@@ -1,3 +1,37 @@
+## Следующая операция — original-user pairing (24.11.2026)
+
+Read-only перепроверка 17:29:50 UTC: ALEX online, KTK 0.18.65 installed; Tunnel healthy (4 connections). Mobile Worker существует, общий ключ отсутствует, workers.dev и previews отключены. Доступные MCP операции не поддерживают запуск установленных mobile provisioning scripts. Не требуется новый пакет или повторная загрузка модели.
+
+В исходном интерактивном сеансе пользователя ALEX открыть обычный Windows PowerShell (НЕ Run as administrator). Имеющийся токен Cloudflare с Workers Scripts Write только для Qwen account вводится непосредственно в защищённый prompt Sync, не в чат/Git. Если токена нет, владелец должен отдельно создать/предоставить его через штатные средства Cloudflare. Не переиспользовать gateway key и не заменять уже существующий mobile key.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$root = Join-Path $env:ProgramFiles 'KTK\QwenMCP'
+$manifest = Get-Content -LiteralPath (Join-Path $root 'MANIFEST.json') -Raw | ConvertFrom-Json
+if ($manifest.package_version -cne '0.18.65') { throw 'unexpected_package_version' }
+& (Join-Path $root 'Verify-KTKPackage.ps1')
+$key = & (Join-Path $root 'Provision-KTKMobileKey.ps1') -CheckOnly
+if ($key -ceq 'KTK_MOBILE_KEY_ABSENT') {
+    & (Join-Path $root 'Provision-KTKMobileKey.ps1') -Create
+} elseif ($key -cne 'KTK_MOBILE_KEY_VERIFIED') {
+    throw 'mobile_key_unverified'
+}
+& (Join-Path $root 'Sync-KTKMobileKey.ps1') -CheckOnly
+& (Join-Path $root 'Sync-KTKMobileKey.ps1') -Sync
+& (Join-Path $root 'Configure-KTKMobileStartup.ps1') -CheckOnly
+& (Join-Path $root 'Configure-KTKMobileStartup.ps1') -Register -Start
+Get-ScheduledTask -TaskName KTKQwenMobilePanel | Select-Object TaskName, State
+Get-NetTCPConnection -State Listen -LocalPort 18767 -ErrorAction SilentlyContinue |
+    Select-Object LocalAddress, LocalPort, OwningProcess
+
+```
+
+Ожидается KTK_MOBILE_KEY_SYNCED, KTK_MOBILE_STARTUP_CONFIGURED_NO_MODEL_LOAD и listener на 127.0.0.1:18767. Если Sync отказывает после уже успешной синхронизации, не перезаписывать секрет: проверить его наличие в Worker отдельно и продолжить со startup после подтверждения. Любая другая ошибка — остановить последовательность, не обходить ACL/Medium Integrity/Package SHA. Статусы не доказательство GPU inference.
+
+После успешного выполнения проверить Worker secret metadata (без значения), настройки Access и фактический listener. Только затем включить protected workers.dev, previews оставить выключенными. Проверить неавторизованный запрос и реальный вход iPhone. Команды выше проверены по каноническому исходнику .65, но на ALEX ещё НЕ исполнены. Все production версии прежние; откат mobile ingress — workers.dev=false/previews=false. Ничего не изменено в Windows, ключах или службах этим checkpoint.
+
+---
+
 ## Актуальная контрольная точка — 24.11.2026 17:22 UTC
 
 - ALEX ONLINE: admin_status 17:20:41 UTC подтверждает KTK 0.18.65 installed, MCP ready, Windows service running. Tunnel healthy, 4 connections. update_status: updated 23.11 22:21:17 UTC; updater rotation и original-user runner sync .65 подтверждены.
