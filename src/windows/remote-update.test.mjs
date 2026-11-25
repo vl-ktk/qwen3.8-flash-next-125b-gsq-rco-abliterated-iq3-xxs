@@ -440,3 +440,17 @@ test("0.18.66 registers only the verified fixed mobile runner and never requeues
   assert.match(installer, /Run-KTKMobileSetup\.mjs/);
   assert.match(installer, /Register-KTKMobileSetup\.ps1'\) -UserRoot \$root -OwnerSid \$sid/);
 });
+
+test("mobile migration grants only enrolled user non-inherited ancestor metadata rights",async()=>{
+  const runner=await readFile(new URL("../../scripts/Sync-KTKUserRunner.ps1",import.meta.url),"utf8");
+  const block=runner.slice(runner.indexOf("function Grant-KTKMobileAncestorMetadata"),runner.indexOf("$mobileRelease ="));
+  assert.match(block,/S-1-5-18/);
+  assert.match(block,/FileSystemRights\]::ReadPermissions -bor\s*\[Security.AccessControl.FileSystemRights\]::ReadAttributes -bor \[Security.AccessControl.FileSystemRights\]::Traverse/);
+  assert.match(block,/InheritanceFlags\]::None,\[Security.AccessControl.PropagationFlags\]::None/);
+  assert.match(block,/foreach \(\$directory in @\(\$ktk,\$updater\)\)/);
+  assert.match(block,/existing_write_untrusted/);
+  assert.match(block,/concurrent_change/);
+  assert.match(block,/Restore-KTKMobileAncestorMetadata/);
+  assert.doesNotMatch(block,/FileSystemRights\]::FullControl|FileSystemRights\]::Modify|FileSystemRights\]::ReadAndExecute|icacls|RemoveAccessRule/);
+  assert.match(runner,/\$mobileAclChanges = @\(Grant-KTKMobileAncestorMetadata \$sid\)/);
+});

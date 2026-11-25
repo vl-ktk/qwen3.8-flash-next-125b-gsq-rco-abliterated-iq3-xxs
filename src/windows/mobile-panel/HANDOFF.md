@@ -1,3 +1,11 @@
+## 0.18.66 narrow metadata access and native CNG checkpoint — 26.11.2026
+
+- Exact e208f1f0997400dff4659d8d67d04037e46fc159: Edge CI 45702194182 SUCCESS, Windows CI 45702193694 SUCCESS. ALEX 22:18:58 UTC online, .65 installed, main unchanged.
+- Root cause confirmed in source: protected Updater parent grants SYSTEM/Admins full control, public subtree grants Users RX. Original-user Get-Acl on parent can fail. Candidate .66 migration now stages a narrowly scoped metadata-only allow ACE (ReadPermissions, ReadAttributes, Traverse; no inheritance) for the already enrolled SID on exactly ProgramData/KTK and ProgramData/KTK/Updater. No access to secrets, child files, directory enumeration or write privileges is granted. Existing untrusted write ACE/owner/reparse or concurrent ACL change causes refusal; rollback uses exact prior DACL only if current DACL is unchanged. No general remote permission tool. This is a proposed access change requiring explicit owner approval BEFORE production deployment. Live permissions not changed. Actual parent DACL may still fail the preflight; native effective limited-user proof remains outstanding.
+- Added native Windows CNG fixture using actual Sync-KTKMobileKey.ps1 and an isolated synthetic writer: RSA-3072, non-exportable private key, OAEP SHA-256, wrong context refusal, successful dummy import, consumed key, existing-key refusal. Does not test actual ALEX key ACL or login. Added source regression of narrow grant. CI pending; no merge/release/secret/Windows/Worker changes. Source rollback e208f1f0997400dff4659d8d67d04037e46fc159. Live .65 and Workers unchanged.
+
+---
+
 ## Sealed pairing MCP wiring — 25.11.2026
 
 - Source-only cryptography commit ddde2b2ed0ea5044dc112ec0240a9b8f2a4332bc followed by route integration: existing original-user runner, controller, MCP schema and Edge gate now support pairing_prepare and pairing_import. Public RSA parameters only in prepare receipt; import requires exact bounded sealed envelope bound to a one-shot owner confirmation. Native queue retains its 2048-byte request bound. Local import receipt does not claim key sync or live authentication. Added route and runner regression tests. No real secret, token, deployment, Windows or ACL changes.

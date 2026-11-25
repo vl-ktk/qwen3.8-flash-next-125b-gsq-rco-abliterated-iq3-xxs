@@ -69,6 +69,9 @@ jobs:
       - name: Demand-only acceptance task registration (fake action, never executed)
         shell: powershell
         run: ./.github/tests/cuda-acceptance-task.ps1
+      - name: Native Windows CNG sealed pairing with synthetic isolated fixture
+        shell: powershell
+        run: ./.github/tests/mobile-pairing-cng.ps1
       - name: Demand-only mobile setup task registration (fake actions, never executed)
         shell: powershell
         run: ./.github/tests/mobile-setup-task.ps1
