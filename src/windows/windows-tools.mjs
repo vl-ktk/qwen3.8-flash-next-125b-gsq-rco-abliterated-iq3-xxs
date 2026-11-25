@@ -434,7 +434,7 @@ try {
   $task = Get-ScheduledTask -TaskName 'KTKQwenMobilePanel' -TaskPath '\\' -ErrorAction Stop
   $state = [string]$task.State
   if ($state -in @('Ready','Running','Queued','Disabled')) { $out.task_state = $state }
-  $releaseRoot = Join-Path $env:ProgramData 'KTK\\Updater\\public\\release-0.18.66'
+  $releaseRoot = Join-Path $env:ProgramData 'KTK\\Updater\\public\\release-0.18.67'
   $taskRoot = $root
   if ([string]$task.Actions[0].WorkingDirectory -ceq $releaseRoot) { $taskRoot = $releaseRoot }
   $node = Join-Path $taskRoot 'bin\\node.exe'
