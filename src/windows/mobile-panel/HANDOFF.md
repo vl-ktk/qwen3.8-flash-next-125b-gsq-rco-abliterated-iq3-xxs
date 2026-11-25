@@ -1,3 +1,13 @@
+## Live 0.18.66 rollout checkpoint — 26.11.2026 (Kyiv)
+
+- Owner approved deployment, narrow ancestor metadata ACL migration, and first mobile key setup. Exact merged source ec31daa2ecd623a352069adead43df7c30904e02, prior main 8cb52e6381233fa9640f07fc3fa9959f6a24fb6a. Main CI 45714863139 and verified release 45714862932 SUCCESS. Published prerelease ktk-update-v0.18.66, archive sha256 5baf9abe303c9822b75bbc2e003578c46ec53ba2ee85e89a87fdb304546b822f.
+- MCP Worker production deployed 100% version 59f6ef11-a648-4401-9d09-b5458c5bacac, deployment 6a95f1fe-10bc-41db-8550-0f2007c45576, etag eb9d74b95844e6a2a4e6fa2b72b7922b69105c84b93b2a2232e99eb69dfdd47f. Prior rollback version 8509dde5-bf9c-43a6-b1ae-e0608d50bcba / deployment 7f4f1e3d-dd07-4a63-83f4-3d1ddbaca495. All 22 existing release entries and three secret bindings retained, added .66 (23 total); existing OAuth generation/DO/VPC preserved.
+- ALEX update_apply returned connector error but update_status confirmed running then updated at 2026-11-25T22:44:28.989Z. admin_status 22:44:43.170Z verifies installed .66, MCP ready, three services Running Automatic; Updater upgrade .66 confirmed 22:44:33.3195451Z. Prior rollback release .65 sha256 d88a8da9a1fdd0a13cddd3e8d44936b2dc181f9730d8e82a4b2fae5f27569c6b remains catalogued.
+- BLOCKER: user_runner_sync code user_runner_sync_failed, version .66, 22:44:25.1322465Z. Existing original-user updater task Ready, last result 1 from 12:01:54Z, prior stale local AI report local_ai_job_invalid_or_expired. Exact sync failure cause unknown; no claim that ACL migration or new mobile task succeeded. No new key created or synced; mobile Worker remains disabled, prior version 7ee69880-4b03-4361-ad8f-5c77d4b44633, no mobile secret binding at preflight. Plugin tool discovery still has no mobile tools; separately consent to mobile scope when available. Pending Windows reboot unchanged, do not reboot or re-download model. Previous CUDA acceptance .65 remains historical, no fresh inference test.
+- Next: diagnose the exact user runner failure using bounded fixed diagnostics; if code correction needed build new .67 (do not overwrite immutable .66). Recheck real migration and rollback state before any key operation. No arbitrary command execution or permission changes outside owner-approved scope.
+
+---
+
 ## 0.18.66 narrow metadata access and native CNG checkpoint — 26.11.2026
 
 - Exact e208f1f0997400dff4659d8d67d04037e46fc159: Edge CI 45702194182 SUCCESS, Windows CI 45702193694 SUCCESS. ALEX 22:18:58 UTC online, .65 installed, main unchanged.
