@@ -41,7 +41,8 @@ if ($ImportKey.Length -ne 32 -or [Convert]::ToBase64String($ImportKey) -cne [Con
     $params = New-Object Security.Cryptography.RSAParameters
     $params.Modulus = [Convert]::FromBase64String($pair.n.Replace('-','+').Replace('_','/'))
     $params.Exponent = [Convert]::FromBase64String($pair.e)
-    $pub = [Security.Cryptography.RSA]::Create()
+    # Windows PowerShell 5.1 RSA.Create() may select legacy CSP without OAEP-SHA256.
+    $pub = [Security.Cryptography.RSACng]::new(3072)
     $pub.ImportParameters($params)
     if ($pub.KeySize -ne 3072) { throw 'public_key_size_invalid' }
     $dummy = [Convert]::ToBase64String([byte[]](1..32)).TrimEnd('=').Replace('+','-').Replace('/','_')
