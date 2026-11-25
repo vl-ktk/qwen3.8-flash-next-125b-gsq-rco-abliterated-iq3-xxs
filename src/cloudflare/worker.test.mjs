@@ -1130,3 +1130,14 @@ test("mobile setup requires separately granted OAuth scope and fixed action sche
   }
   assert.equal(f.calls.length, 3);
 });
+
+test("mobile OAuth gate permits only bounded sealed pairing envelopes",async t=>{
+  const f=await fixture(t);
+  const mobile=await f.login({scope:"qwen:read qwen:mobile:setup"});
+  const pairing={pairing_id:"a".repeat(48),ciphertext:"B".repeat(512)};
+  for(const args of [{operation:"pairing_prepare"},{operation:"pairing_import",pairing}])
+    assert.equal((await f.mcp(mobile.access_token,"tools/call",{name:"mobile_setup_prepare",arguments:args})).status,200);
+  for(const args of [{operation:"pairing_import"},{operation:"pairing_prepare",pairing},{operation:"pairing_import",pairing:{...pairing,key:"SECRET"}},{operation:"pairing_import",pairing:{...pairing,ciphertext:"bad"}}])
+    assert.equal((await f.mcp(mobile.access_token,"tools/call",{name:"mobile_setup_prepare",arguments:args})).status,400);
+  assert.equal(f.calls.length,2);
+});

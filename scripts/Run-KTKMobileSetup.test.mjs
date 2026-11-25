@@ -89,3 +89,27 @@ test("protected request reader verifies ACL and returns only validated JSON", as
   assert.deepEqual(result, job);
   await assert.rejects(readProtectedMobileSetupJob({ invokeCommand: async () => ({ stdout: "not JSON" }) }), /job_untrusted/);
 });
+
+test("pairing runner exposes only public parameters and accepts bounded ciphertext", async () => {
+  const pub={pairing_id:"a".repeat(48),n:"A".repeat(512),e:"AQAB"};
+  const pairing={pairing_id:pub.pairing_id,ciphertext:"B".repeat(512)};
+  assert.deepEqual(await runFixedMobileSetupAction("pairing_prepare",{invokeCommand:async(_exe,args,opts)=>{
+    assert.match(Buffer.from(args.at(-1),"base64").toString("utf16le"),/-PreparePairing/);
+    assert.equal(opts.env.KTK_MOBILE_PAIRING_ENVELOPE,"");
+    return {stdout:JSON.stringify(pub)};
+  }}),pub);
+  assert.equal(await runFixedMobileSetupAction("pairing_import",{pairing,invokeCommand:async(_exe,args,opts)=>{
+    assert.match(Buffer.from(args.at(-1),"base64").toString("utf16le"),/-ImportPairing/);
+    assert.deepEqual(JSON.parse(opts.env.KTK_MOBILE_PAIRING_ENVELOPE),pairing);
+    return {stdout:"KTK_MOBILE_PAIRING_IMPORTED"};
+  }}),"KTK_MOBILE_PAIRING_IMPORTED");
+  await assert.rejects(runFixedMobileSetupAction("pairing_import",{pairing:{...pairing,secret:"PRIVATE"}}),/pairing_invalid/);
+  const f=fixture({readJob:async()=>({...job,action:"pairing_prepare"}),run:async()=>pub});
+  const receipt=await runMobileSetupJob(f.options);
+  assert.equal(receipt.key_state,"absent");assert.deepEqual(receipt.pairing,pub);assert.equal(receipt.key_sync,"not_checked");
+  const g=fixture({readJob:async()=>({...job,action:"pairing_import",pairing}),
+    run:async(action,opts)=>{assert.equal(action,"pairing_import");assert.deepEqual(opts.pairing,pairing);return "KTK_MOBILE_PAIRING_IMPORTED";}});
+  const result=await runMobileSetupJob(g.options);
+  assert.equal(result.pairing_imported,true);assert.equal(result.key_state,"verified");assert.equal(result.key_sync,"not_checked");
+  assert.equal(Object.hasOwn(result,"pairing"),false);
+});

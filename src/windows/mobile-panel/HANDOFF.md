@@ -1,3 +1,10 @@
+## Sealed pairing MCP wiring — 25.11.2026
+
+- Source-only cryptography commit ddde2b2ed0ea5044dc112ec0240a9b8f2a4332bc followed by route integration: existing original-user runner, controller, MCP schema and Edge gate now support pairing_prepare and pairing_import. Public RSA parameters only in prepare receipt; import requires exact bounded sealed envelope bound to a one-shot owner confirmation. Native queue retains its 2048-byte request bound. Local import receipt does not claim key sync or live authentication. Added route and runner regression tests. No real secret, token, deployment, Windows or ACL changes.
+- New CI and native Windows CNG behavior remain unverified. Actual parent ACL reads are still a known blocker: do not change live permissions or release until resolved. Existing-key migration is not implemented; first-install only. Cloudflare helper is source-only (execute through owner-approved verified adapter, not a public endpoint); connected plugin cannot discover new tools until release and OAuth consent. Source rollback ddde2b2ed0ea5044dc112ec0240a9b8f2a4332bc; live .65 unchanged.
+
+---
+
 ## Sealed mobile pairing implementation — 25.11.2026
 
 - Exact preceding fd392fcd8ed6772cc1ab2b0922c115f66a7671f2: Edge CI 45509285833 SUCCESS, Windows CI 45509285814 SUCCESS. ALEX online 21:08:13 UTC, .65 installed; main unchanged. Cloudflare connector WebCrypto secure-random/subtle support verified read-only.

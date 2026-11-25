@@ -665,8 +665,8 @@ const DEFINITIONS = Object.freeze({
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
   },
   mobile_setup_prepare: {
-    name: "mobile_setup_prepare", description: "Plan one fixed original-user mobile action (inspect key, create if absent, request listener start). No key output, no model load or Cloudflare changes. Separate owner approval required.",
-    inputSchema: { type: "object", properties: { operation: { type: "string", enum: ["inspect_key", "provision_key", "start_listener"] } }, required: ["operation"], additionalProperties: false },
+    name: "mobile_setup_prepare", description: "Plan one fixed original-user mobile action, including public-key pairing preparation or import of a sealed envelope. No plaintext key, no model load or Cloudflare changes. Separate owner approval required.",
+    inputSchema: { type: "object", properties: { operation: { type: "string", enum: ["inspect_key", "provision_key", "start_listener", "pairing_prepare", "pairing_import"] }, pairing: { type: "object", properties: { pairing_id: { type: "string", pattern: "^[a-f0-9]{48}$" }, ciphertext: { type: "string", pattern: "^[A-Za-z0-9_-]{512}$" } }, required: ["pairing_id", "ciphertext"], additionalProperties: false } }, required: ["operation"], additionalProperties: false },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false },
   },
   mobile_setup_run: {

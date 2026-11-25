@@ -4,15 +4,25 @@ import { randomBytes } from "node:crypto";
 const fail = code => { throw Object.assign(new Error(code), { code }); };
 const record = v => v !== null && typeof v === "object" && !Array.isArray(v);
 const id = v => typeof v === "string" && /^[a-f0-9]{32}$/.test(v);
-const ACTIONS = Object.freeze(["inspect_key", "provision_key", "start_listener"]);
+const ACTIONS = Object.freeze(["inspect_key", "provision_key", "start_listener", "pairing_prepare", "pairing_import"]);
+const validEnvelope = v => v != null && typeof v === "object" && !Array.isArray(v) &&
+  Object.keys(v).sort().join() === "ciphertext,pairing_id" &&
+  typeof v.pairing_id === "string" && /^[a-f0-9]{48}$/.test(v.pairing_id) &&
+  typeof v.ciphertext === "string" && /^[A-Za-z0-9_-]{512}$/.test(v.ciphertext);
+const validPublicPair = v => v != null && typeof v === "object" && !Array.isArray(v) &&
+  Object.keys(v).sort().join() === "e,n,pairing_id" &&
+  typeof v.pairing_id === "string" && /^[a-f0-9]{48}$/.test(v.pairing_id) &&
+  typeof v.n === "string" && /^[A-Za-z0-9_-]{512}$/.test(v.n) && v.e === "AQAB";
 const PLAN_MS = 300000, JOB_MS = 120000;
 const STATES = ["Ready", "Running", "Queued", "Disabled"];
 const confirmation = plan => "CONFIRM KTK MOBILE SETUP " + plan;
 
 export function validateMobileSetupPreview(args) {
-  if (!record(args) || Object.keys(args).join() !== "operation" || !ACTIONS.includes(args.operation))
+  if (!record(args) || !ACTIONS.includes(args.operation) ||
+      Object.keys(args).sort().join() !== (args.operation === "pairing_import" ? "operation,pairing" : "operation") ||
+      (args.operation === "pairing_import" && !validEnvelope(args.pairing)))
     fail("mobile_setup_invalid_operation");
-  return { operation: args.operation };
+  return { operation: args.operation, ...(args.operation === "pairing_import" ? { pairing: { ...args.pairing } } : {}) };
 }
 export function validateMobileSetupConfirmation(args) {
   if (!record(args) || Object.keys(args).sort().join() !== "confirmation,plan_id" ||
@@ -21,7 +31,8 @@ export function validateMobileSetupConfirmation(args) {
   return { plan_id: args.plan_id, confirmation: args.confirmation };
 }
 export function validMobileSetupJobShape(job) {
-  return record(job) && Object.keys(job).sort().join() === "action,attempt,created_at,expires_at,schema" &&
+  return record(job) && Object.keys(job).sort().join() === (job.action === "pairing_import" ? "action,attempt,created_at,expires_at,pairing,schema" : "action,attempt,created_at,expires_at,schema") &&
+    (job.action !== "pairing_import" || validEnvelope(job.pairing)) &&
     job.schema === 1 && ACTIONS.includes(job.action) && id(job.attempt) &&
     Number.isSafeInteger(job.created_at) && Number.isSafeInteger(job.expires_at) &&
     job.created_at >= 0 && job.expires_at > job.created_at && job.expires_at - job.created_at <= JOB_MS;
@@ -29,7 +40,8 @@ export function validMobileSetupJobShape(job) {
 export function validateQueuedMobileSetupJob(job, now = Date.now()) {
   if (!validMobileSetupJobShape(job) || job.created_at > now || job.expires_at <= now)
     fail("mobile_setup_job_invalid_or_expired");
-  return { schema: 1, action: job.action, attempt: job.attempt, created_at: job.created_at, expires_at: job.expires_at };
+  return { schema: 1, action: job.action, attempt: job.attempt, created_at: job.created_at, expires_at: job.expires_at,
+    ...(job.action === "pairing_import" ? { pairing: { ...job.pairing } } : {}) };
 }
 
 function parseReceipt(value, job, now) {
@@ -37,14 +49,16 @@ function parseReceipt(value, job, now) {
       value.attempt !== job.attempt || value.action !== job.action || value.status !== "completed" ||
       value.model_started !== false || value.inference_tested !== false || value.key_sync !== "not_checked" ||
       !["absent", "verified"].includes(value.key_state) ||
-      (job.action !== "inspect_key" && value.key_state !== "verified") ||
+      (job.action === "pairing_prepare" ? value.key_state !== "absent" || !validPublicPair(value.pairing) : job.action !== "inspect_key" && value.key_state !== "verified") ||
+      (job.action === "pairing_import" && value.pairing_imported !== true) ||
       value.listener_state !== (job.action === "start_listener" ? "start_requested" : "not_checked") ||
       typeof value.at !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(value.at))
     return null;
   const at = Date.parse(value.at);
   if (!Number.isFinite(at) || at < job.created_at || at > now || at > job.expires_at + 180000) return null;
   return { attempt: job.attempt, action: job.action, reported_at: value.at,
-    key_state: value.key_state, listener_state: value.listener_state };
+    key_state: value.key_state, listener_state: value.listener_state,
+    ...(job.action === "pairing_prepare" ? { pairing: { ...value.pairing } } : job.action === "pairing_import" ? { pairing_imported: true } : {}) };
 }
 // Native adapter must verify task identity, protected job path and bounded
 // report. Null means confirmed absence, not an unreadable file.
@@ -102,15 +116,16 @@ export function createMobileSetupController({
   return {
     status, isBusy: () => busy,
     async preview(args) {
-      const { operation } = validateMobileSetupPreview(args);
+      const { operation, pairing } = validateMobileSetupPreview(args);
       return guarded(async () => {
         plan = null;
         await requireReady();
         const plan_id = nonce();
-        plan = { id: plan_id, operation, expires: now() + PLAN_MS };
+        plan = { id: plan_id, operation, pairing, expires: now() + PLAN_MS };
         return { status: "ready_for_owner_confirmation", operation, plan_id, expires_in_seconds: PLAN_MS / 1000,
           owner_chat_confirmation: confirmation(plan_id), requires_owner_chat_confirmation: true,
-          creates_key_if_absent: operation === "provision_key", requests_listener_start: operation === "start_listener",
+          creates_key_if_absent: ["provision_key", "pairing_import"].includes(operation),
+          creates_pairing_key: operation === "pairing_prepare", requests_listener_start: operation === "start_listener",
           overwrites_key: false, changes_cloudflare: false, starts_model: false,
           execution: "KTKQwenMobileSetup (fixed original-user demand-only task)" };
       });
@@ -127,7 +142,7 @@ export function createMobileSetupController({
         const created_at = now(), attempt = nonce();
         if (attempt === current.id) fail("mobile_setup_nonce_unavailable");
         const job = validateQueuedMobileSetupJob({ schema: 1, action: current.operation, attempt,
-          created_at, expires_at: created_at + JOB_MS }, now());
+          created_at, expires_at: created_at + JOB_MS, ...(current.pairing ? { pairing: current.pairing } : {}) }, now());
         const response = await queue(job);
         if (!record(response) || response.status !== "queued") fail("mobile_setup_queue_unconfirmed");
         return { status: "queued", attempt: job.attempt, action: job.action, completion_verified: false,

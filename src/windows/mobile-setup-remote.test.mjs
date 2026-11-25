@@ -112,3 +112,19 @@ test("unavailable native adapter and unconfirmed queue fail closed", async () =>
   await assert.rejects(rejected.controller.run(confirm), /queue_unconfirmed/);
   await assert.rejects(rejected.controller.run(confirm), /expired_or_mismatch/);
 });
+
+test("sealed pairing import is bound to one confirmed plan",async()=>{
+  const pairing={pairing_id:"a".repeat(48),ciphertext:"B".repeat(512)};
+  assert.deepEqual(validateMobileSetupPreview({operation:"pairing_prepare"}),{operation:"pairing_prepare"});
+  assert.deepEqual(validateMobileSetupPreview({operation:"pairing_import",pairing}),{operation:"pairing_import",pairing});
+  assert.throws(()=>validateMobileSetupPreview({operation:"pairing_import",pairing:{...pairing,token:"SECRET"}}),/invalid_operation/);
+  const f=fixture();
+  await f.controller.preview({operation:"pairing_import",pairing});await f.controller.run(confirm);
+  assert.deepEqual(f.jobs[0].pairing,pairing);assert.equal(f.jobs[0].action,"pairing_import");
+  await assert.rejects(f.controller.run(confirm),/expired_or_mismatch/);
+  const pub={pairing_id:pairing.pairing_id,n:"A".repeat(512),e:"AQAB"};
+  const j={...job,action:"pairing_prepare"};
+  const p={...receipt,action:"pairing_prepare",key_state:"absent",pairing:pub};
+  assert.deepEqual(normalizeMobileSetupEvidence({...ready,job:j,report:p},now).result.pairing,pub);
+  assert.equal(normalizeMobileSetupEvidence({...ready,job:j,report:{...p,pairing:{...pub,d:"PRIVATE"}}},now).status,"unknown");
+});

@@ -210,7 +210,12 @@ export class QwenOAuthState extends DurableObject {
           const args = message.params.arguments;
           if (!args || Array.isArray(args) || typeof args !== "object") return json(400, { error: "invalid_mobile_setup_request" });
           const valid = message.params.name === "mobile_setup_job_status" ? Object.keys(args).length === 0 :
-            message.params.name === "mobile_setup_prepare" ? Object.keys(args).join() === "operation" && ["inspect_key", "provision_key", "start_listener"].includes(args.operation) :
+            message.params.name === "mobile_setup_prepare" ?
+              (Object.keys(args).join() === "operation" && ["inspect_key", "provision_key", "start_listener", "pairing_prepare"].includes(args.operation)) ||
+              (args.operation === "pairing_import" && Object.keys(args).sort().join() === "operation,pairing" && args.pairing &&
+                typeof args.pairing === "object" && !Array.isArray(args.pairing) && Object.keys(args.pairing).sort().join() === "ciphertext,pairing_id" &&
+                typeof args.pairing.pairing_id === "string" && /^[a-f0-9]{48}$/.test(args.pairing.pairing_id) &&
+                typeof args.pairing.ciphertext === "string" && /^[A-Za-z0-9_-]{512}$/.test(args.pairing.ciphertext)) :
               Object.keys(args).sort().join() === "confirmation,plan_id" && typeof args.plan_id === "string" &&
               /^[a-f0-9]{32}$/.test(args.plan_id) && args.confirmation === "CONFIRM KTK MOBILE SETUP " + args.plan_id;
           if (!valid) return json(400, { error: "invalid_mobile_setup_request" });

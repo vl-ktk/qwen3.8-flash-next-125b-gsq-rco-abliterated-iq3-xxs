@@ -10,10 +10,19 @@ import { exclusiveUserLock } from "./Run-KTKLocalAIJob.mjs";
 
 const invoke = promisify(execFile);
 const fail = code => { throw Object.assign(new Error(code), { code }); };
-const ACTIONS = Object.freeze(["inspect_key", "provision_key", "start_listener"]);
+const ACTIONS = Object.freeze(["inspect_key", "provision_key", "start_listener", "pairing_prepare", "pairing_import"]);
+const validEnvelope = v => v != null && typeof v === "object" && !Array.isArray(v) &&
+  Object.keys(v).sort().join() === "ciphertext,pairing_id" &&
+  typeof v.pairing_id === "string" && /^[a-f0-9]{48}$/.test(v.pairing_id) &&
+  typeof v.ciphertext === "string" && /^[A-Za-z0-9_-]{512}$/.test(v.ciphertext);
+const validPublicPair = v => v != null && typeof v === "object" && !Array.isArray(v) &&
+  Object.keys(v).sort().join() === "e,n,pairing_id" &&
+  typeof v.pairing_id === "string" && /^[a-f0-9]{48}$/.test(v.pairing_id) &&
+  typeof v.n === "string" && /^[A-Za-z0-9_-]{512}$/.test(v.n) && v.e === "AQAB";
 export function validateMobileSetupJob(job, now = Date.now()) {
   if (!job || typeof job !== "object" || Array.isArray(job) ||
-      Object.keys(job).sort().join() !== "action,attempt,created_at,expires_at,schema" ||
+      Object.keys(job).sort().join() !== (job.action === "pairing_import" ? "action,attempt,created_at,expires_at,pairing,schema" : "action,attempt,created_at,expires_at,schema") ||
+      (job.action === "pairing_import" && !validEnvelope(job.pairing)) ||
       job.schema !== 1 || !ACTIONS.includes(job.action) ||
       typeof job.attempt !== "string" || !/^[a-f0-9]{32}$/.test(job.attempt) ||
       !Number.isSafeInteger(job.created_at) || !Number.isSafeInteger(job.expires_at) ||
@@ -22,11 +31,12 @@ export function validateMobileSetupJob(job, now = Date.now()) {
   return job;
 }
 const psPath = () => path.win32.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-async function runPs(script, invokeCommand, timeout) {
+async function runPs(script, invokeCommand, timeout, pairing = null) {
   try {
     const result = await invokeCommand(psPath(), ["-NoProfile", "-NonInteractive", "-EncodedCommand",
       Buffer.from(script, "utf16le").toString("base64")], {
       shell: false, windowsHide: true, timeout, maxBuffer: 8192,
+      env: { ...process.env, KTK_MOBILE_PAIRING_ENVELOPE: pairing ? JSON.stringify(pairing) : "" },
     });
     if (typeof result.stdout !== "string") fail("mobile_setup_response_invalid");
     return result.stdout.replace(/^\uFEFF/, "").trim();
@@ -107,6 +117,15 @@ if ($key -ceq 'KTK_MOBILE_KEY_ABSENT') {
 if ($key -cne 'KTK_MOBILE_KEY_VERIFIED') { throw 'key_unverified' }
 Write-Output 'KTK_MOBILE_KEY_VERIFIED'
 `,
+  pairing_prepare: VERIFY_PACKAGE + `
+if ($key -cne 'KTK_MOBILE_KEY_ABSENT') { throw 'mobile_pairing_existing_key_not_overwritten' }
+& (Join-Path $root 'Sync-KTKMobileKey.ps1') -PreparePairing
+`,
+  pairing_import: VERIFY_PACKAGE + `
+if ($key -cne 'KTK_MOBILE_KEY_ABSENT') { throw 'mobile_pairing_existing_key_not_overwritten' }
+$pair = $env:KTK_MOBILE_PAIRING_ENVELOPE | ConvertFrom-Json
+& (Join-Path $root 'Sync-KTKMobileKey.ps1') -ImportPairing -PairingId $pair.pairing_id -Ciphertext $pair.ciphertext
+`,
   start_listener: VERIFY_PACKAGE + `
 if ($key -cne 'KTK_MOBILE_KEY_VERIFIED') { throw 'key_unverified' }
 & (Join-Path $root 'Configure-KTKMobileStartup.ps1') -CheckOnly | Out-Null
@@ -114,11 +133,18 @@ if ($key -cne 'KTK_MOBILE_KEY_VERIFIED') { throw 'key_unverified' }
 Write-Output 'KTK_MOBILE_LISTENER_START_REQUESTED'
 `,
 });
-export async function runFixedMobileSetupAction(action, { invokeCommand = invoke } = {}) {
+export async function runFixedMobileSetupAction(action, { invokeCommand = invoke, pairing = null } = {}) {
   if (!Object.hasOwn(FIXED, action)) fail("mobile_setup_action_denied");
-  const marker = await runPs(FIXED[action], invokeCommand, 90000);
+  if (action === "pairing_import" ? !validEnvelope(pairing) : pairing !== null) fail("mobile_setup_pairing_invalid");
+  const marker = await runPs(FIXED[action], invokeCommand, 90000, pairing);
+  if (action === "pairing_prepare") {
+    let pub;
+    try { pub = JSON.parse(marker); } catch { fail("mobile_setup_response_invalid"); }
+    if (!validPublicPair(pub)) fail("mobile_setup_response_invalid");
+    return pub;
+  }
   const allowed = action === "inspect_key" ? ["KTK_MOBILE_KEY_ABSENT", "KTK_MOBILE_KEY_VERIFIED"] :
-    action === "provision_key" ? ["KTK_MOBILE_KEY_VERIFIED"] : ["KTK_MOBILE_LISTENER_START_REQUESTED"];
+    action === "provision_key" ? ["KTK_MOBILE_KEY_VERIFIED"] : action === "pairing_import" ? ["KTK_MOBILE_PAIRING_IMPORTED"] : ["KTK_MOBILE_LISTENER_START_REQUESTED"];
   if (!allowed.includes(marker)) fail("mobile_setup_response_invalid");
   return marker;
 }
@@ -161,15 +187,16 @@ export async function runMobileSetupJob({
       try { await file.writeFile(JSON.stringify({ attempt: job.attempt, at: now() })); }
       finally { await file.close(); }
     }
-    const result = await run(job.action);
+    const result = job.action === "pairing_import" ? await run(job.action, { pairing: job.pairing }) : await run(job.action);
     const allowed = job.action === "inspect_key" ? ["KTK_MOBILE_KEY_ABSENT", "KTK_MOBILE_KEY_VERIFIED"] :
-      job.action === "provision_key" ? ["KTK_MOBILE_KEY_VERIFIED"] : ["KTK_MOBILE_LISTENER_START_REQUESTED"];
-    if (!allowed.includes(result)) fail("mobile_setup_response_invalid");
+      job.action === "provision_key" ? ["KTK_MOBILE_KEY_VERIFIED"] : job.action === "pairing_import" ? ["KTK_MOBILE_PAIRING_IMPORTED"] : ["KTK_MOBILE_LISTENER_START_REQUESTED"];
+    if (job.action === "pairing_prepare" ? !validPublicPair(result) : !allowed.includes(result)) fail("mobile_setup_response_invalid");
     const receipt = { schema: 1, source: "KTK_user_mobile_setup", attempt: job.attempt, action: job.action,
       at: new Date(now()).toISOString(), status: "completed",
-      key_state: result === "KTK_MOBILE_KEY_ABSENT" ? "absent" : "verified",
+      key_state: result === "KTK_MOBILE_KEY_ABSENT" || job.action === "pairing_prepare" ? "absent" : "verified",
       listener_state: job.action === "start_listener" ? "start_requested" : "not_checked",
-      model_started: false, inference_tested: false, key_sync: "not_checked" };
+      model_started: false, inference_tested: false, key_sync: "not_checked",
+      ...(job.action === "pairing_prepare" ? { pairing: result } : job.action === "pairing_import" ? { pairing_imported: true } : {}) };
     await save(receipt);
     return receipt;
   } finally { await unlock(); }
