@@ -1083,7 +1083,7 @@ test("step 10: real loopback Windows server interoperates with OAuth gateway and
   assert.deepEqual((await discover.json()).result.supportedVersions, ["2026-07-28", "2025-11-25"]);
   const listed = await f.mcp(access_token, "tools/list", modernParams, { ...modernHeaders, "mcp-method": "tools/list" });
   assert.equal(listed.status, 200, await listed.clone().text());
-  assert.deepEqual((await listed.json()).result.tools.map(tool => tool.name), ["system_info", "system_monitor", "process_list", "service_status", "app_status", "admin_status", "pc_preflight", "storage_check", "runtime_check", "installation_plan", "pc_full_audit", "pc_gpu_audit", "pc_storage_audit", "pc_memory_audit", "pc_install_diagnostics", "pc_readiness_report", "pc_performance_advice"]);
+  assert.deepEqual((await listed.json()).result.tools.map(tool => tool.name), ["system_info", "system_monitor", "process_list", "service_status", "app_status", "admin_status", "pc_preflight", "storage_check", "runtime_check", "installation_plan", "pc_full_audit", "pc_gpu_audit", "pc_storage_audit", "pc_memory_audit", "pc_install_diagnostics", "pc_readiness_report", "pc_performance_advice", "mobile_setup_status"]);
   const called = await f.mcp(access_token, "tools/call", { ...modernParams, name: "system_info", arguments: {} }, { ...modernHeaders, "mcp-method": "tools/call", "mcp-name": "system_info" });
   assert.equal(called.status, 200, await called.clone().text());
   assert.equal(JSON.parse((await called.json()).result.content[0].text).source, "windows-test-double");
@@ -1097,4 +1097,47 @@ test("step 10: real loopback Windows server interoperates with OAuth gateway and
   assert.equal((await f.send("/mcp", { method: "DELETE", headers: { authorization: `Bearer ${access_token}`, "mcp-session-id": sid } })).status, 204);
   assert.equal(attests, 6);
   assert.equal(calls, 6);
+});
+
+test("mobile setup status is read-only, authenticated and accepts no arguments", async t => {
+  const f = await fixture(t);
+  const read = await f.login();
+  const request = { name: "mobile_setup_status", arguments: {} };
+  assert.equal((await f.mcp(read.access_token, "tools/call", request)).status, 200);
+  assert.equal(f.calls.length, 1);
+  for (const args of [{ start: true }, { script: "anything" }, { key: "secret" }, { path: "C:/Users" }]) {
+    assert.equal((await f.mcp(read.access_token, "tools/call", { ...request, arguments: args })).status, 400);
+  }
+  assert.equal((await f.mcp("forged", "tools/call", request)).status, 401);
+  assert.equal(f.calls.length, 1);
+});
+
+test("mobile setup requires separately granted OAuth scope and fixed action schema", async t => {
+  const f = await fixture(t);
+  const read = await f.login();
+  const old = await f.login({ scope: "qwen:read qwen:localai:install qwen:update qwen:maintenance" });
+  const mobile = await f.login({ scope: "qwen:read qwen:mobile:setup" });
+  const id = "a".repeat(32);
+  const requests = [
+    { name: "mobile_setup_prepare", arguments: { operation: "provision_key" } },
+    { name: "mobile_setup_run", arguments: { plan_id: id, confirmation: "CONFIRM KTK MOBILE SETUP " + id } },
+    { name: "mobile_setup_job_status", arguments: {} },
+  ];
+  for (const request of requests) {
+    for (const grant of [read, old]) assert.equal((await f.mcp(grant.access_token, "tools/call", request)).status, 403);
+    assert.equal((await f.mcp(mobile.access_token, "tools/call", { ...request, arguments: { ...request.arguments, command: "whoami" } })).status, 400);
+    assert.equal((await f.mcp(mobile.access_token, "tools/call", request)).status, 200);
+  }
+  assert.equal(f.calls.length, 3);
+});
+
+test("mobile OAuth gate permits only bounded sealed pairing envelopes",async t=>{
+  const f=await fixture(t);
+  const mobile=await f.login({scope:"qwen:read qwen:mobile:setup"});
+  const pairing={pairing_id:"a".repeat(48),ciphertext:"B".repeat(512)};
+  for(const args of [{operation:"pairing_prepare"},{operation:"pairing_import",pairing}])
+    assert.equal((await f.mcp(mobile.access_token,"tools/call",{name:"mobile_setup_prepare",arguments:args})).status,200);
+  for(const args of [{operation:"pairing_import"},{operation:"pairing_prepare",pairing},{operation:"pairing_import",pairing:{...pairing,key:"SECRET"}},{operation:"pairing_import",pairing:{...pairing,ciphertext:"bad"}}])
+    assert.equal((await f.mcp(mobile.access_token,"tools/call",{name:"mobile_setup_prepare",arguments:args})).status,400);
+  assert.equal(f.calls.length,2);
 });

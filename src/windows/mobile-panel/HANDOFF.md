@@ -1,3 +1,143 @@
+## 0.18.66 narrow metadata access and native CNG checkpoint — 26.11.2026
+
+- Exact e208f1f0997400dff4659d8d67d04037e46fc159: Edge CI 45702194182 SUCCESS, Windows CI 45702193694 SUCCESS. ALEX 22:18:58 UTC online, .65 installed, main unchanged.
+- Root cause confirmed in source: protected Updater parent grants SYSTEM/Admins full control, public subtree grants Users RX. Original-user Get-Acl on parent can fail. Candidate .66 migration now stages a narrowly scoped metadata-only allow ACE (ReadPermissions, ReadAttributes, Traverse; no inheritance) for the already enrolled SID on exactly ProgramData/KTK and ProgramData/KTK/Updater. No access to secrets, child files, directory enumeration or write privileges is granted. Existing untrusted write ACE/owner/reparse or concurrent ACL change causes refusal; rollback uses exact prior DACL only if current DACL is unchanged. No general remote permission tool. This is a proposed access change requiring explicit owner approval BEFORE production deployment. Live permissions not changed. Actual parent DACL may still fail the preflight; native effective limited-user proof remains outstanding.
+- Added native Windows CNG fixture using actual Sync-KTKMobileKey.ps1 and an isolated synthetic writer: RSA-3072, non-exportable private key, OAEP SHA-256, wrong context refusal, successful dummy import, consumed key, existing-key refusal. Does not test actual ALEX key ACL or login. Added source regression of narrow grant. CI pending; no merge/release/secret/Windows/Worker changes. Source rollback e208f1f0997400dff4659d8d67d04037e46fc159. Live .65 and Workers unchanged.
+
+---
+
+## Sealed pairing MCP wiring — 25.11.2026
+
+- Source-only cryptography commit ddde2b2ed0ea5044dc112ec0240a9b8f2a4332bc followed by route integration: existing original-user runner, controller, MCP schema and Edge gate now support pairing_prepare and pairing_import. Public RSA parameters only in prepare receipt; import requires exact bounded sealed envelope bound to a one-shot owner confirmation. Native queue retains its 2048-byte request bound. Local import receipt does not claim key sync or live authentication. Added route and runner regression tests. No real secret, token, deployment, Windows or ACL changes.
+- New CI and native Windows CNG behavior remain unverified. Actual parent ACL reads are still a known blocker: do not change live permissions or release until resolved. Existing-key migration is not implemented; first-install only. Cloudflare helper is source-only (execute through owner-approved verified adapter, not a public endpoint); connected plugin cannot discover new tools until release and OAuth consent. Source rollback ddde2b2ed0ea5044dc112ec0240a9b8f2a4332bc; live .65 unchanged.
+
+---
+
+## Sealed mobile pairing implementation — 25.11.2026
+
+- Exact preceding fd392fcd8ed6772cc1ab2b0922c115f66a7671f2: Edge CI 45509285833 SUCCESS, Windows CI 45509285814 SUCCESS. ALEX online 21:08:13 UTC, .65 installed; main unchanged. Cloudflare connector WebCrypto secure-random/subtle support verified read-only.
+- Added original-user CNG RSA-3072 non-exportable pairing and encrypted import to the existing Sync-KTKMobileKey and protected provisioner. First installation only, refuses existing key; no plaintext in result or command line. Cloudflare helper encrypts with RSA-OAEP/SHA-256, binds pairing ID, checks existing secret twice and returns only sealed envelope. Mocked tests exercise round trip and failure. Not yet wired into MCP operations. No actual secrets, ACLs, Windows or Worker changes.
+- Remaining: integrate bounded public pairing envelope and receipts into fixed MCP setup routes; run native CNG test and resolve original-user ancestor read-control requirements without weakening security; owner-authorized first secret write and deployment. Cloudflare helper requires verified disabled exact Worker, current deployment and serialized writes; PUT is not atomic CAS. No live import or authentication proof. New CI pending. Source rollback fd392fcd8ed6772cc1ab2b0922c115f66a7671f2; live .65 and Workers unchanged.
+
+---
+
+## Mobile release read-only package checkpoint — 25.11.2026
+
+- Previous candidate 69c075374d06f97938919c1c6e173a3508f5ce10: Edge CI 45509032177 FAILED only reported recovery gate test (Assert-KTKStaged.ps1 lacked .66); Windows CI 45509032039 still running at inspection. ALEX .65 online at 23:20:18 UTC.
+- Added .66 to recovery allowlist, preserved older versions. Fixed original-user runner to use only the existing approved immutable Updater/public/release-0.18.66 code copy instead of the inaccessible Program Files MCP tree. Verifies ACL ownership/no non-trusted write ACEs, reparse paths, version and complete package checksums before fixed actions. Startup accepts only existing installed path or exact .66 release path, requires verified key to register/start; status recognizes both fixed paths. No change to Windows ACLs, permissions, keys, secrets or services; no new public endpoint.
+- Remaining live blocker: ability of the original user to read the parent ACLs and release files is not proven. The new check deliberately fails closed if any parent is unreadable or writable by an untrusted principal; do not relax this check to force a successful result. Need native original-user access test and independently authorized key synchronization. Versioned startup path pins .66; a future update must explicitly migrate the task, not silently replace it. New CI pending. Not merged or released. Source rollback 69c075374d06f97938919c1c6e173a3508f5ce10; live .65 and Workers unchanged.
+
+---
+
+## KTK 0.18.66 migration candidate — 25.11.2026
+
+- Previous 8ad1ad2e9bd392b19e686d49776045fb24785220: Windows source/native tests succeeded, both full CI failed at packaging assertion result.fileCount 85 !== 81 (runs 45482713227, 45482713243). Fixed stale expected count (85 ZIP, 83 manifest records). ALEX online 23:16:26 UTC, KTK .65.
+- Candidate version .66 in lock, Setup.iss, Windows workflow and version regression test; preserve all historical update gates and introduce unique updater rotation task 066. Sync-only and acceptance gates include .66, so update does not requeue old downloads. Verified installer and existing original-user runner sync now include new runner, runtime dependencies and separate registrar; registrar called only after fixed files staged/verified. Guard existing mobile setup task/port against active migration. Added migration regression.
+- IMPORTANT unresolved live prerequisites: existing installed MCP directory ACL explicitly grants SYSTEM/Admins/LocalService, not limited original user; mobile runner/launcher currently refer to installed Program Files package. Protected ProgramData parent ACL also requires verification. Do not treat a passed offline CI as successful live setup. Need a reviewed original-user read-only package access solution that does not grant unrelated rights, and separately authorized key synchronization; do not change live ACL or expose keys through MCP. .66 candidate not ready for production while these are unresolved. OAuth mobile scope requires consent/tool discovery after deployment.
+- No merge, release, live Windows, secret, ACL or Worker mutation. Previous .65 remains live. Source rollback base 8ad1ad2e9bd392b19e686d49776045fb24785220. New CI pending.
+
+---
+
+## Mobile setup end-to-end routing checkpoint — 24.11.2026
+
+- Exact previous head f952ca28feb04d45a8432b30ed5155f15d6afb46: Edge CI 45466679311 SUCCESS; Windows CI 45466679419 SUCCESS. ALEX online at 20:35:32 UTC, KTK .65 installed.
+- Source wiring added: authenticated loopback Updater status/preview/run routes, native controller+queue integration, Windows MCP mobile_setup_prepare/mobile_setup_run/mobile_setup_job_status, new explicitly consented OAuth qwen:mobile:setup scope and Edge argument checks. Existing grants cannot invoke new operations. Added HTTP, registry, edge regression tests. Added both modules and fixed runner/registrar to staged package, updated fixture manifest counts and runtime dependency copy lists. No live registration, consent grant or deployment.
+- Remaining before release: versioned original-user runner migration/registration through verified update; inspect actual read rights of package and protected parent directories, resolve without exporting secret or weakening existing auth; review cross-task concurrency; complete secure key sync, release gates and plugin tool discovery. Do not reuse published .65 tag. New CI not yet confirmed; source-only staged candidate, not a usable live MCP tool. No changes to Windows, secrets or live Workers. Source rollback f952ca28feb04d45a8432b30ed5155f15d6afb46, live .65 and Workers unchanged.
+
+---
+
+## Mobile setup native queue checkpoint — 24.11.2026
+
+- Previous head efa881c334d08e3b8449163adef0a130468587bd: Edge CI 45463000098 SUCCESS; Windows CI 45463000066 FAILED in new registration fixture only (mobile_setup_task_lookup_failed, job 138690357986). ALEX online 19:04:59 UTC, .65.
+- Fixed missing-task detection via successful root Task Scheduler enumeration (not localized error ID); retains TASK_CREATE-only registration and existing task validation.
+- Added native inspector and fixed protected queue in src/windows/mobile-setup-native.mjs. Checks original user/updater/task identity, bounded request/report, non-reparse paths, protected directory/file ACLs; rechecks exact published attempt before fixed schtasks /run. No arbitrary command or credentials. Queue failure leaves expiring request, never reports successful launch. Added six tests including Windows PowerShell parser and mocked queue/inspection.
+- Native adapter not yet wired to updater, MCP or release package. Needs real Windows ACL/access verification: existing ProgramData KTK parent and installed package rights may prevent original-user reads. No relaxation or change of live ACLs. Current CI pending. Next: updater routes, registry and edge authorization, package/version gates, secure key sync and real acceptance.
+- Source rollback base efa881c334d08e3b8449163adef0a130468587bd. Live .65 and both Workers unchanged; no task/secret/GPU changes.
+
+---
+
+## Mobile setup native registration checkpoint — 24.11.2026
+
+- Exact previous head cf8a18d649742c6a99f9fa6a57abf0d054bb6b5f: Windows CI 45460794544 and Edge CI 45460794421 SUCCESS. ALEX online 18:44:46 UTC, KTK 0.18.65.
+- Added scripts/Register-KTKMobileSetup.ps1, separate fixed demand-only original-user task bound to enrolled KTKQwenUserUpdater SID, node, path and owner marker. Requires original owner or SYSTEM installer. CheckOnly inspects without creation. Refuses foreign/existing misconfigured/busy task; TASK_CREATE only; no triggers, automatic launch, password, key creation or GPU. Native CI fixture registers only fake actions, checks read-only inspection, wrong action refusal, idempotency and no execution. Native tests not yet run on this head.
+- Registration helper remains source-only, not yet copied/registered by installer/updater. Next: trusted native task inspection and fixed protected queue; wire updater routes, MCP and Cloudflare; include package/installer/sync version gates and credential pairing. Do not assume Windows runner protected directory ACLs before native verification; previous mock CI is not live proof.
+- No new production release, Windows/task/secret changes or GPU tests. Current Windows rollback base .65 and Worker versions unchanged. Source rollback base cf8a18d649742c6a99f9fa6a57abf0d054bb6b5f.
+
+---
+
+## Mobile setup control-plane checkpoint — 24.11.2026
+
+- Previous exact head be71de7d3ab43c25d9ca204378d04b7beaa00604: Windows CI 45453759814 SUCCESS; Edge CI 45453759763 SUCCESS. ALEX online at 18:31:36 UTC, installed KTK 0.18.65 / MCP 0.15.2.
+- Added src/windows/mobile-setup-remote.mjs: fixed-operation and confirmation validation, single-use operation-bound plans, fresh task readiness checks, serialized dispatch, exact job contract, bounded receipt normalization by attempt/action/timestamp. Distinguishes queued/running/reported/expired/unknown; start_requested is not proof of working listener. Seven offline tests added and native Windows workflow updated.
+- Controller uses injectable native adapters and defaults to fail closed. Native Task Scheduler registration, trusted inspection, protected queue, updater routes, MCP/edge scope wiring and packaging/release integration remain. Sync credential/pairing is outstanding. No production changes, no key/ACL edits, no GPU.
+- Source rollback base be71de7d3ab43c25d9ca204378d04b7beaa00604; live Windows .65 and existing Workers unchanged. New commit CI must be checked.
+
+---
+
+## Mobile setup original-user runner checkpoint — 24.11.2026
+
+- Previous exact-head b8ae078cb504 Windows CI 45453017941 and Edge CI 45453017721 SUCCESS. ALEX 17:52:48 UTC online, KTK .65 installed, MCP ready.
+- Added source-only dedicated Run-KTKMobileSetup.mjs with fixed inspect_key/provision_key/start_listener actions; validates expiry and request shape, original limited user, protected updater job ACL and non-reparse paths, package integrity, consumes attempt before mutation, verifies existing key instead of overwriting, uses fixed installed scripts. No sync token or secret enters request/receipt; listener start_requested is not proof of readiness. No GPU/download. Existing CUDA/installer tasks unchanged.
+- Six new offline regression tests, included in npm test and native Windows CI. Not yet run on live ALEX. Runner is intentionally NOT registered/packaged or callable remotely until controller, protected updater queue, task registration and versioned release gates are integrated. Key sync still needs separately authorized safe credential provisioning or reviewed pairing flow. No production changes; prior live Windows .65 and Workers remain intact.
+
+---
+
+## MCP mobile setup tools — source checkpoint 24.11.2026
+
+- Added the read-only mobile_setup_status tool to the Windows registry and Cloudflare read scope, with a fixed zero-argument PowerShell query. Reports package file presence (NOT integrity), scheduled-task state/configuration shape (NOT original-user trust), and port 18767 bind state (NOT process identity). Never reads a key or starts anything. Unavailable observations remain unknown. Added registry, static-query and gateway regressions; updated exact tool-list fixtures.
+- This is the first implementation step, not installed or deployed. New production release/version must be assigned only after the complete tool set is implemented and verified. Current ALEX remains 0.18.65, MCP deployment 8509dde5-bf9c-43a6-b1ae-e0608d50bcba, mobile Worker 7ee69880-4b03-4361-ad8f-5c77d4b44633 disabled for external access.
+- Remaining write tools must use a dedicated, fixed original-user workflow with separately authenticated authorization, no arbitrary scripts/paths/credentials in MCP arguments or output. Reuse installed provision/sync/startup scripts, not the CUDA acceptance or model installer jobs for unrelated operations. Key sync still requires a securely provided scoped Cloudflare credential or a deliberately designed, reviewed pairing protocol; do not assume the current service has that credential. Do not register/start arbitrary scheduled tasks via an elevated remote shell. Add native tests and fresh release/rollback checks before deployment.
+- New status tool CI pending; no live ALEX tests of it, no current key/ACL/port confirmation, no secret changes or GPU load.
+
+---
+
+## Следующая операция — original-user pairing (24.11.2026)
+
+Read-only перепроверка 17:29:50 UTC: ALEX online, KTK 0.18.65 installed; Tunnel healthy (4 connections). Mobile Worker существует, общий ключ отсутствует, workers.dev и previews отключены. Доступные MCP операции не поддерживают запуск установленных mobile provisioning scripts. Не требуется новый пакет или повторная загрузка модели.
+
+В исходном интерактивном сеансе пользователя ALEX открыть обычный Windows PowerShell (НЕ Run as administrator). Имеющийся токен Cloudflare с Workers Scripts Write только для Qwen account вводится непосредственно в защищённый prompt Sync, не в чат/Git. Если токена нет, владелец должен отдельно создать/предоставить его через штатные средства Cloudflare. Не переиспользовать gateway key и не заменять уже существующий mobile key.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$root = Join-Path $env:ProgramFiles 'KTK\QwenMCP'
+$manifest = Get-Content -LiteralPath (Join-Path $root 'MANIFEST.json') -Raw | ConvertFrom-Json
+if ($manifest.package_version -cne '0.18.65') { throw 'unexpected_package_version' }
+& (Join-Path $root 'Verify-KTKPackage.ps1')
+$key = & (Join-Path $root 'Provision-KTKMobileKey.ps1') -CheckOnly
+if ($key -ceq 'KTK_MOBILE_KEY_ABSENT') {
+    & (Join-Path $root 'Provision-KTKMobileKey.ps1') -Create
+} elseif ($key -cne 'KTK_MOBILE_KEY_VERIFIED') {
+    throw 'mobile_key_unverified'
+}
+& (Join-Path $root 'Sync-KTKMobileKey.ps1') -CheckOnly
+& (Join-Path $root 'Sync-KTKMobileKey.ps1') -Sync
+& (Join-Path $root 'Configure-KTKMobileStartup.ps1') -CheckOnly
+& (Join-Path $root 'Configure-KTKMobileStartup.ps1') -Register -Start
+Get-ScheduledTask -TaskName KTKQwenMobilePanel | Select-Object TaskName, State
+Get-NetTCPConnection -State Listen -LocalPort 18767 -ErrorAction SilentlyContinue |
+    Select-Object LocalAddress, LocalPort, OwningProcess
+
+```
+
+Ожидается KTK_MOBILE_KEY_SYNCED, KTK_MOBILE_STARTUP_CONFIGURED_NO_MODEL_LOAD и listener на 127.0.0.1:18767. Если Sync отказывает после уже успешной синхронизации, не перезаписывать секрет: проверить его наличие в Worker отдельно и продолжить со startup после подтверждения. Любая другая ошибка — остановить последовательность, не обходить ACL/Medium Integrity/Package SHA. Статусы не доказательство GPU inference.
+
+После успешного выполнения проверить Worker secret metadata (без значения), настройки Access и фактический listener. Только затем включить protected workers.dev, previews оставить выключенными. Проверить неавторизованный запрос и реальный вход iPhone. Команды выше проверены по каноническому исходнику .65, но на ALEX ещё НЕ исполнены. Все production версии прежние; откат mobile ingress — workers.dev=false/previews=false. Ничего не изменено в Windows, ключах или службах этим checkpoint.
+
+---
+
+## Актуальная контрольная точка — 24.11.2026 17:22 UTC
+
+- ALEX ONLINE: admin_status 17:20:41 UTC подтверждает KTK 0.18.65 installed, MCP ready, Windows service running. Tunnel healthy, 4 connections. update_status: updated 23.11 22:21:17 UTC; updater rotation и original-user runner sync .65 подтверждены.
+- Историческая реальная CUDA-приёмка уже после .65: attempt 88bf5aa87b3b87cd87fe3ee646349f9e, 23.11 22:25:49 UTC, status passed / verified_and_stopped, inference_verified:true, 6 asset SHA-256 verified, Strata 0.1.63 cuda13, два непустых ответа и выгрузки. GPU RTX 3090 Ti, 23270/24564 и 23238/24564 MiB, RAM 50.9 GiB. Кириллица второго ответа в отчёте отображена с ошибкой кодировки; не считать восстановленный текст новым результатом. independent_verification:false; максимальный контекст 262144 не подтверждён.
+- Сегодня original-user installation status сообщает local_ai_job_invalid_or_expired (16:38:44 UTC), загрузка модели unknown. Все три KTK-службы Running/Automatic, Strata process list empty; RAM used 14.99%, NVIDIA telemetry unavailable (nvidia_internal_driver_error). Windows pending_reboot=true; reboot/repair/download не запускались. Не считать stale job доказательством удаления модели; не перезаписывать успешную CUDA-приёмку.
+- GitHub main 8cb52e6381233fa9640f07fc3fa9959f6a24fb6a, PR #145 и #146 merged; Windows/Edge CI success, immutable release .65 published. Source mobile worker blob 2a19a92a33e4a208e6dabd787c470d9f07c17573.
+- Создан отдельный Worker qwen125b-mobile из указанного source. Deployment fc05e7bc-9d2c-4439-a2bb-5c69f58a0104, version 7ee69880-4b03-4361-ad8f-5c77d4b44633 (100%), 24.11 17:22:30 UTC. VPC binding QWEN_MOBILE_ORIGIN → 01a20a62-35f4-77f1-82f8-75ccfc2b5e6d; AUD/team/owner bindings взяты из ранее созданной owner-only Access конфигурации. Проверены одна allow policy / один email, без изменения Access. workers.dev=false, previews_enabled=false, QWEN_MOBILE_SHARED_KEY отсутствует; это закрытая подготовленная выкладка, не работающий сайт.
+- Existing MCP deployment 7f4f1e3d-dd07-4a63-83f4-3d1ddbaca495, version 8509dde5-bf9c-43a6-b1ae-e0608d50bcba (100%) НЕ менялся. Новый mobile Worker не имел предыдущей версии; безопасное состояние отката: оставить workers.dev и previews выключенными; не трогать MCP.
+- Следующий конкретный шаг: выполнить из оригинальной medium-integrity Windows сессии установленные Provision-KTKMobileKey.ps1 (сначала check-only; создать только если отсутствует), Sync-KTKMobileKey.ps1 (проверить, затем подтверждённая передача ключа в отдельный Worker без вывода секрета), Configure-KTKMobileStartup.ps1 (проверить; затем register/start). Проверить целостность установленного пакета, ACL и task, отсутствие auto-load. Доступные Qwen MCP tools не предоставляют вызов этих конкретных mobile scripts; не использовать произвольный remote execution или обход согласия. После безопасного pairing и проверки owner-only Access/JWT включить workers.dev, previews оставить выключенными. Реальный iPhone тест и отдельная актуальная проверка контекста остаются обязательными.
+- Ключи/права доступа на ALEX не изменялись, новая GPU генерация не запускалась. Прямое подключение к Windows подтверждено только доступными read-only MCP статусами; фактический mobile listener ещё не проверен.
+
+---
+
 # HANDOFF — Qwen 125B, мобильная панель iPhone
 Дата: 23.11.2026, Europe/Kyiv.
 

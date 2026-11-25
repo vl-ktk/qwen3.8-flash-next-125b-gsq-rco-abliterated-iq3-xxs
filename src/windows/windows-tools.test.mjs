@@ -8,10 +8,10 @@ import { listenWindowsMcp } from "./mcp-server.mjs";
 
 test("read-only allowlist has stable schemas; no arbitrary command, script, write or service control", () => {
   const tools = createWindowsToolRegistry();
-  assert.deepEqual(tools.list().map(item => item.name), ["system_info", "system_monitor", "process_list", "service_status", "app_status", "admin_status", "pc_preflight", "storage_check", "runtime_check", "installation_plan", "pc_full_audit", "pc_gpu_audit", "pc_storage_audit", "pc_memory_audit", "pc_install_diagnostics", "pc_readiness_report", "pc_performance_advice"]);
+  assert.deepEqual(tools.list().map(item => item.name), ["system_info", "system_monitor", "process_list", "service_status", "app_status", "admin_status", "pc_preflight", "storage_check", "runtime_check", "installation_plan", "pc_full_audit", "pc_gpu_audit", "pc_storage_audit", "pc_memory_audit", "pc_install_diagnostics", "pc_readiness_report", "pc_performance_advice", "mobile_setup_status"]);
   assert.equal(tools.has("powershell"), false);
   assert.equal(tools.has("file_read"), false); // default-deny until installer configures roots
-  for (const name of ["system_info", "system_monitor", "process_list", "service_status", "app_status", "admin_status", "pc_preflight", "storage_check", "runtime_check", "installation_plan", "pc_full_audit", "pc_gpu_audit", "pc_storage_audit", "pc_memory_audit", "pc_install_diagnostics", "pc_readiness_report", "pc_performance_advice"]) {
+  for (const name of ["system_info", "system_monitor", "process_list", "service_status", "app_status", "admin_status", "pc_preflight", "storage_check", "runtime_check", "installation_plan", "pc_full_audit", "pc_gpu_audit", "pc_storage_audit", "pc_memory_audit", "pc_install_diagnostics", "pc_readiness_report", "pc_performance_advice", "mobile_setup_status"]) {
     const definition = tools.list().find(item => item.name === name);
     assert.equal(definition.annotations.readOnlyHint, true);
     assert.equal(definition.inputSchema.additionalProperties, false);
@@ -267,4 +267,56 @@ test("MCP tool call returns structured data and safely redacted failures", async
   const forbidden = await post("powershell", { command: "Get-Process" });
   assert.equal(forbidden.status, 400);
   assert.equal((await forbidden.json()).error.code, -32602);
+});
+
+test("mobile setup status is a fixed read-only query with bounded non-secret observations", async () => {
+  let calls = 0;
+  const tools = createWindowsToolRegistry({ runWindowsQuery: async (name, args) => {
+    calls++;
+    assert.equal(name, "mobile_setup_status");
+    assert.deepEqual(args, {});
+    return { package_files_present: true, task_state: "Running", task_configuration_matches: true,
+      task_last_result: 0, port_state: "loopback_listening", key: "SECRET", command_line: "PRIVATE" };
+  } });
+  assert.deepEqual(await tools.call("mobile_setup_status", {}), { status: "observed",
+    package_files_present: true, task_state: "Running", task_configuration_matches: true,
+    task_last_result: 0, port_state: "loopback_listening", original_user_key: "not_checked",
+    package_integrity: "not_checked", listener_identity: "not_checked", inference: "not_checked" });
+  for (const args of [{ command: "whoami" }, { path: "C:/Users" }, { start: true }, { port: 18765 }]) {
+    await assert.rejects(() => tools.call("mobile_setup_status", args), /invalid_arguments/);
+  }
+  assert.equal(calls, 1);
+  const unknown = createWindowsToolRegistry({ runWindowsQuery: async () => { throw Error("PRIVATE"); } });
+  const result = await unknown.call("mobile_setup_status", {});
+  assert.equal(result.status, "unavailable");
+  assert.equal(result.task_state, "unavailable");
+  assert.equal(result.port_state, "unavailable");
+  assert.equal(result.package_files_present, null);
+  assert.equal(result.original_user_key, "not_checked");
+});
+test("mobile setup uses only fixed PowerShell observations and never a provisioning call", async () => {
+  await runPowerShellQuery("mobile_setup_status", {}, { platform: "win32",
+    invoke: async (_exe, args, options) => {
+      const script = Buffer.from(args.at(-1), "base64").toString("utf16le");
+      assert.match(script, /Get-ScheduledTask -TaskName 'KTKQwenMobilePanel'/);
+      assert.match(script, /LocalPort -eq 18767/);
+      assert.doesNotMatch(script, /Start-ScheduledTask|Register-ScheduledTask|Set-Acl|Invoke-RestMethod|ReadAllText|mobile-origin\.key/);
+      assert.deepEqual(JSON.parse(Buffer.from(options.env.QWEN_MCP_ARGS_B64, "base64").toString("utf8")), {});
+      return { stdout: "{}" };
+    } });
+});
+
+test("mobile setup tools use only fixed updater routes and strict schemas", async () => {
+  const calls = [];
+  const registry = createWindowsToolRegistry({ updaterKey: "test-key", updater: async (action, args) => { calls.push({ action, args }); return { ok: true }; } });
+  const id = "a".repeat(32), args = { plan_id: id, confirmation: "CONFIRM KTK MOBILE SETUP " + id };
+  for (const name of ["mobile_setup_prepare","mobile_setup_run","mobile_setup_job_status"]) assert.equal(registry.has(name), true);
+  await registry.call("mobile_setup_prepare", { operation: "inspect_key" });
+  await registry.call("mobile_setup_run", args);
+  await registry.call("mobile_setup_job_status", {});
+  assert.deepEqual(calls, [{ action: "mobile_setup_preview", args: { operation: "inspect_key" } }, { action: "mobile_setup_run", args }, { action: "mobile_job_status", args: {} }]);
+  await assert.rejects(registry.call("mobile_setup_prepare", { operation: "sync_key", token: "secret" }), /invalid_operation/);
+  await assert.rejects(registry.call("mobile_setup_run", { ...args, command: "whoami" }), /confirmation_required/);
+  await assert.rejects(registry.call("mobile_setup_job_status", { path: "C:/Users" }), /invalid_arguments/);
+  assert.equal(calls.length, 3);
 });
