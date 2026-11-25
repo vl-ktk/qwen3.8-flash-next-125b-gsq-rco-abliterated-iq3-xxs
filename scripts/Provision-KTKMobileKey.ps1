@@ -4,6 +4,7 @@
 [CmdletBinding(DefaultParameterSetName='Inspect')]
 param(
     [Parameter(ParameterSetName='Create')][switch]$Create,
+    [Parameter(Mandatory=$true,ParameterSetName='Import')][byte[]]$ImportKey,
     [Parameter(ParameterSetName='Inspect')][switch]$CheckOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -59,7 +60,7 @@ function VerifyAcl([string]$name, [switch]$EmptyAllowed) {
     $decoded = [Convert]::FromBase64String($text.Replace('-','+').Replace('_','/') + '=')
     if ($decoded.Length -ne 32) { Deny 'mobile_key_invalid' }
 }
-if (-not $Create) {
+if (-not $Create -and $PSCmdlet.ParameterSetName -cne 'Import') {
     if (-not (Test-Path -LiteralPath $target -PathType Leaf)) {
         Write-Output 'KTK_MOBILE_KEY_ABSENT'
         return
@@ -87,13 +88,18 @@ try {
     }
     Set-Acl -LiteralPath $tmp -AclObject $acl -ErrorAction Stop
     VerifyAcl $tmp -EmptyAllowed
-    $bytes = New-Object byte[] 32
-    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
-    try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+    if ($PSCmdlet.ParameterSetName -ceq 'Import') {
+        if ($ImportKey.Length -ne 32) { Deny 'mobile_key_import_invalid' }
+        # In-process original-user caller only; never pass plaintext via MCP.
+        $bytes = [byte[]]$ImportKey.Clone()
+    } else {
+        $bytes = New-Object byte[] 32
+        $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+        try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+    }
     $key = [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+','-').Replace('/','_')
-    [IO.File]::WriteAllText($tmp,$key,[Text.Encoding]::ASCII)
-    [Array]::Clear($bytes,0,$bytes.Length)
-    $key = $null
+    try { [IO.File]::WriteAllText($tmp,$key,[Text.Encoding]::ASCII) }
+    finally { [Array]::Clear($bytes,0,$bytes.Length); $key = $null }
     VerifyAcl $tmp
     if (Test-Path -LiteralPath $target) { Deny 'mobile_key_existing_not_overwritten' }
     [IO.File]::Move($tmp,$target)

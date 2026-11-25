@@ -1,3 +1,11 @@
+## Sealed mobile pairing implementation — 25.11.2026
+
+- Exact preceding fd392fcd8ed6772cc1ab2b0922c115f66a7671f2: Edge CI 45509285833 SUCCESS, Windows CI 45509285814 SUCCESS. ALEX online 21:08:13 UTC, .65 installed; main unchanged. Cloudflare connector WebCrypto secure-random/subtle support verified read-only.
+- Added original-user CNG RSA-3072 non-exportable pairing and encrypted import to the existing Sync-KTKMobileKey and protected provisioner. First installation only, refuses existing key; no plaintext in result or command line. Cloudflare helper encrypts with RSA-OAEP/SHA-256, binds pairing ID, checks existing secret twice and returns only sealed envelope. Mocked tests exercise round trip and failure. Not yet wired into MCP operations. No actual secrets, ACLs, Windows or Worker changes.
+- Remaining: integrate bounded public pairing envelope and receipts into fixed MCP setup routes; run native CNG test and resolve original-user ancestor read-control requirements without weakening security; owner-authorized first secret write and deployment. Cloudflare helper requires verified disabled exact Worker, current deployment and serialized writes; PUT is not atomic CAS. No live import or authentication proof. New CI pending. Source rollback fd392fcd8ed6772cc1ab2b0922c115f66a7671f2; live .65 and Workers unchanged.
+
+---
+
 ## Mobile release read-only package checkpoint — 25.11.2026
 
 - Previous candidate 69c075374d06f97938919c1c6e173a3508f5ce10: Edge CI 45509032177 FAILED only reported recovery gate test (Assert-KTKStaged.ps1 lacked .66); Windows CI 45509032039 still running at inspection. ALEX .65 online at 23:20:18 UTC.
