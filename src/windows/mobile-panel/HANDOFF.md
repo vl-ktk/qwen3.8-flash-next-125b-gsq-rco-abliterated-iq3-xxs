@@ -1,3 +1,9 @@
+## Mobile run rejection diagnostic candidate — 26.11.2026
+
+- Live Windows 0.18.69 and Cloudflare version 0c4fcd5d-751b-443b-8218-3c920f368098 unchanged. Reconnected Qwen 125 now exposes all three setup tools; prepare(pairing_prepare) returned ready and owner confirmed. Run returned generic Tool execution unavailable or denied; subsequent SYSTEM job status trusted Ready, not_reported, pending false. No verified key or listener. Do not reuse the prior confirmation.
+- Source defect: callLocalUpdater discards all non-2xx responses, including fixed mobile HTTP 409 codes. Candidate returns only allowlisted mobile-run refusals as structured non-success results; authorization and one-shot confirmation unchanged. Tests cover allowed refusals, unknown code, extra fields, non-409 and malformed JSON. The actual live cause remains unknown. No changes to secret, model, ACL or deployment. Candidate not released; CI and packaging/version bump still required before any production rollout. Cloudflare rollback bc3e41ce-4c9d-4f02-a9c6-67f5fa41de03; Windows rollback .68; source base 17b688deaa4e4f2700d6ef5a902ba357ab085585.
+- Next: test candidate, release with new version after approval if needed, obtain fresh plan and owner confirmation, observe concrete refusal or actual queued job. Do not treat refusal as success.
+
 ## Live 0.18.69: original-user migration success — 26.11.2026 (Kyiv)
 
 - Owner continued the targeted ACL repair rollout after the exact scope was described. PR 150 candidate 12afd91e739cfd9c623b6ec2e1df17f8823a6226; Edge 45886464207 and Windows 45886464204 SUCCESS, including native isolated exact ACL repair/rollback, CNG and task registration. Merged c3d8e8c9338e662f23f505c34eb45c481d2b1dbd; main Edge 45886986750 and release 45886986786 SUCCESS. Immutable prerelease ktk-update-v0.18.69, ZIP SHA256 e6801fbe0f6a5facdc5dbc51245506cccd652fd0652d9ecd1bc9c17246af0d61.
