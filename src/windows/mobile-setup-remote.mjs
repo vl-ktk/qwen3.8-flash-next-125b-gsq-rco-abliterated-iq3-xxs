@@ -73,6 +73,16 @@ export function normalizeMobileSetupEvidence(raw, now = Date.now()) {
   const active = ["Running", "Queued"].includes(raw.task_state);
   const base = { ...unknown, task_trusted: true, task_state: raw.task_state,
     pending: active, status: active ? "running" : "not_reported" };
+  if (Number.isSafeInteger(raw.task_last_result) && raw.task_last_result >= 0 && raw.task_last_result <= 0xffffffff &&
+      typeof raw.task_last_run_utc === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(raw.task_last_run_utc)) {
+    const lastRun = Date.parse(raw.task_last_run_utc);
+    if (Number.isFinite(lastRun) && lastRun <= now) {
+      base.task_execution = {
+        last_result: raw.task_last_result, last_run_utc: raw.task_last_run_utc,
+        last_run_matches_attempt_window: !!job && lastRun >= job.created_at - 1000 && lastRun <= job.expires_at,
+      };
+    }
+  }
   if (!job) return raw.report === null ? base : unknown;
   const correlated = parseReceipt(raw.report, job, now);
   if (correlated) return { ...base, status: active ? "running" : "reported",
