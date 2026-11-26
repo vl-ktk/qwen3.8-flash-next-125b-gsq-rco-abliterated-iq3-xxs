@@ -1,3 +1,8 @@
+## 0.18.70 versioned diagnostic candidate — 26.11.2026
+
+- PR #151 first diagnostic-only CI at fbf9ad0f3a0ab82c719411419db122546289b033: Edge 45899187179 SUCCESS, Windows 45899187103 SUCCESS. The candidate now stages .70 package/version paths, installer, explicit upgrade gates, rotation 070, and bounded ACL diagnostics. Existing .69 exact ACL repair remains restricted to .69; no new rights change intended. Final versioned CI not yet confirmed.
+- Live ALEX checked 21:52:43Z: .69 installed, MCP ready; mobile job trusted Ready, not_reported, pending false. No key pairing report. Live Worker .69 catalog remains unchanged. Rollback for any future .70 Windows deployment is .69, Worker version 0c4fcd5d-751b-443b-8218-3c920f368098. No production changes in this candidate. Actual mobile run failure remains unknown; next final CI, release digest, approved catalog rollout, install, new owner confirmation and actual receipt.
+ 
 ## Mobile run rejection diagnostic candidate — 26.11.2026
 
 - Live Windows 0.18.69 and Cloudflare version 0c4fcd5d-751b-443b-8218-3c920f368098 unchanged. Reconnected Qwen 125 now exposes all three setup tools; prepare(pairing_prepare) returned ready and owner confirmed. Run returned generic Tool execution unavailable or denied; subsequent SYSTEM job status trusted Ready, not_reported, pending false. No verified key or listener. Do not reuse the prior confirmation.
