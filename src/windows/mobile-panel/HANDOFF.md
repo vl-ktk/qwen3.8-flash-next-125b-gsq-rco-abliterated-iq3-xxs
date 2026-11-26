@@ -1,3 +1,11 @@
+## 0.18.67 migration recovery candidate — 26.11.2026
+
+- ALEX live .66, MCP ready, all three services Running, updater_status updated, user_runner_sync_failed still present at 2026-11-25T22:52:45Z. Exact installed source ec31daa2ecd623a352069adead43df7c30904e02; main faa03f8a1df24f5168f8988e261915f4ef23ff95 differs only HANDOFF. Existing .66 immutable release and production Worker 59f6ef11-a648-4401-9d09-b5458c5bacac unchanged.
+- Confirmed source defect: Sync-KTKUserRunner catch discards all specific failure codes, including ancestor ACL checks and registrar failures, producing user_runner_sync_failed. The actual ALEX cause cannot be recovered from the existing bounded receipt. .67 preserves fixed error categories and stage-specific fallback (stage_files, replace_files, CUDA registration, ancestor metadata, mobile registration), rejects missing/changed backup or target before rollback. Retains original consented narrow ACL grant and all task identity checks. No general remote command or new permissions. New numbered .67 migration, recovery allowlist, updater rotation 067 and exact release runner path; preserve .66 and older rollback history. No model job requeue.
+- New source regression tests; CI pending. This is a diagnostic/retry candidate, NOT proof that actual migration cause is repaired. No new live deployment, ACL mutation, key, or model action. Before release confirm new CI and owner approval for actual .67 rollout. If ACL preflight refuses an untrusted ancestor owner/write ACE, do not change shared parent rights without explicit separate consent. Next read exact .67 receipt, address only the identified cause. Mobile Worker remains disabled, no secret sync. Source rollback faa03f8a1df24f5168f8988e261915f4ef23ff95, installed rollback .66 (or .65 if needed).
+
+---
+
 ## Live 0.18.66 rollout checkpoint — 26.11.2026 (Kyiv)
 
 - Owner approved deployment, narrow ancestor metadata ACL migration, and first mobile key setup. Exact merged source ec31daa2ecd623a352069adead43df7c30904e02, prior main 8cb52e6381233fa9640f07fc3fa9959f6a24fb6a. Main CI 45714863139 and verified release 45714862932 SUCCESS. Published prerelease ktk-update-v0.18.66, archive sha256 5baf9abe303c9822b75bbc2e003578c46ec53ba2ee85e89a87fdb304546b822f.

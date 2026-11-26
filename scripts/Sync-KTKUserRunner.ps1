@@ -7,13 +7,13 @@ param([Parameter(Mandatory=$true)][string]$PackagePath,
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if ($Version -cnotmatch '^0\.18\.[1-9][0-9]{0,3}$') { throw 'user_runner_version_invalid' }
-$syncOnly = $Version -in @('0.18.43','0.18.44','0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66')
+$syncOnly = $Version -in @('0.18.43','0.18.44','0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67')
 $files = @('Run-KTKUserUpdate.mjs','Run-KTKLocalAIJob.mjs','runtime\local-ai-setup.mjs')
 $newFiles = @()
 if ($syncOnly) {
     $files += @('runtime\strata-installer.mjs','runtime\sc117-model.mjs','runtime\sc117-inference.mjs')
 }
-if ($Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66')) {
+if ($Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67')) {
     $newFiles = @('Run-KTKCUDAAcceptance.mjs','Start-KTKLocalChat.mjs','Start-KTKLocalChat.cmd',
         'runtime\sc117-lifecycle.mjs','runtime\local-chat.mjs','runtime\local-chat-ui.mjs','runtime\sc117-acceptance.mjs',
         'runtime\local-ai-acceptance-remote.mjs')
@@ -85,7 +85,7 @@ function Restore-KTKMobileAncestorMetadata($Changes) {
     }
 }
 
-$mobileRelease = $Version -ceq '0.18.66'
+$mobileRelease = $Version -in @('0.18.66','0.18.67')
 if ($mobileRelease) {
     # Both new dependencies are also required by the revised remote-update
     # imports used by the existing original-user runtime.
@@ -140,7 +140,7 @@ if ($ownerFile.PSIsContainer -or ($ownerFile.Attributes -band [IO.FileAttributes
     $ownerFile.Length -lt 1 -or $ownerFile.Length -gt 4096) { throw 'user_runner_owner_untrusted' }
 $owner = Get-Content -LiteralPath $ownerFile.FullName -Raw | ConvertFrom-Json
 if ($owner.schema -ne 1 -or [string]$owner.sid -cne $sid) { throw 'user_runner_owner_untrusted' }
-if ($Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66')) {
+if ($Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67')) {
     # A running local panel may own the model. Do not modify its user runtime.
     $tcp = [Net.Sockets.TcpClient]::new()
     $panelListening = $false
@@ -170,6 +170,7 @@ $changes = @()
 $staged = @()
 $syncSucceeded = $false
 $mobileAclChanges = @()
+$failureStage = 'stage_files'
 try {
     foreach ($relative in $files) {
         $source = Join-Path $PackagePath $relative
@@ -186,23 +187,34 @@ try {
         if ((Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash -cne $digest) { throw 'user_runner_staging_checksum' }
         $staged += @{temp=$tmp;target=$target;backup=$backup;sha256=$digest;created=$created}
     }
+    $failureStage = 'replace_files'
     foreach ($item in $staged) {
         if ($item.created) { [IO.File]::Move($item.temp,$item.target) }
         else { [IO.File]::Replace($item.temp, $item.target, $item.backup) }
         $changes += $item
         if ((Get-FileHash -LiteralPath $item.target -Algorithm SHA256).Hash -cne $item.sha256) { throw 'user_runner_written_checksum' }
     }
-    if ($Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66')) {
+    if ($Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67')) {
+        $failureStage = 'cuda_registration'
         & (Join-Path $PackagePath 'Register-KTKCUDAAcceptance.ps1') -UserRoot $root -OwnerSid $sid | Out-Null
     }
     if ($mobileRelease) {
         # The fixed verified registrar performs TASK_CREATE only, after
         # all files are staged and checked. It never starts this task.
+        $failureStage = 'ancestor_metadata'
         $mobileAclChanges = @(Grant-KTKMobileAncestorMetadata $sid)
+        $failureStage = 'mobile_registration'
         & (Join-Path $PackagePath 'Register-KTKMobileSetup.ps1') -UserRoot $root -OwnerSid $sid | Out-Null
     }
     $syncSucceeded = $true
 } catch {
+    # Preserve only fixed error codes, never raw paths, account names,
+    # exception messages, or ACL contents from Windows.
+    $caught = [string]$_.Exception.Message
+    $failureCode = 'user_runner_' + $failureStage + '_failed'
+    if ($caught -cmatch '^user_runner_[a-z_]{3,55}$') { $failureCode = $caught }
+    elseif ($caught -cmatch '^mobile_setup_[a-z_]{3,42}$') { $failureCode = 'user_runner_' + $caught }
+    elseif ($caught -cmatch '^acceptance_[a-z_]{3,42}$') { $failureCode = 'user_runner_' + $caught }
     if ($mobileAclChanges.Count -gt 0) { Restore-KTKMobileAncestorMetadata $mobileAclChanges }
     for ($index = $changes.Count - 1; $index -ge 0; $index--) {
         $item = $changes[$index]
@@ -214,14 +226,17 @@ try {
             } else { throw 'user_runner_rollback_required' }
             continue
         }
-        if (Test-Path -LiteralPath $item.backup -PathType Leaf) {
-            try {
-                $failedCopy = $item.backup + '.failed'
-                [IO.File]::Replace($item.backup, $item.target, $failedCopy)
-            } catch { throw 'user_runner_rollback_required' }
-        }
+        if (-not (Test-Path -LiteralPath $item.backup -PathType Leaf) -or
+            ([IO.File]::GetAttributes($item.backup) -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
+            -not (Test-Path -LiteralPath $item.target -PathType Leaf) -or
+            ([IO.File]::GetAttributes($item.target) -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
+            (Get-FileHash -LiteralPath $item.target -Algorithm SHA256).Hash -cne $item.sha256) { throw 'user_runner_rollback_required' }
+        try {
+            $failedCopy = $item.backup + '.failed'
+            [IO.File]::Replace($item.backup, $item.target, $failedCopy)
+        } catch { throw 'user_runner_rollback_required' }
     }
-    throw 'user_runner_sync_failed'
+    throw $failureCode
 } finally {
     foreach ($item in $staged) {
         if (Test-Path -LiteralPath $item.temp -PathType Leaf) { Remove-Item -LiteralPath $item.temp -Force }
