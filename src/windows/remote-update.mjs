@@ -95,7 +95,27 @@ export async function callLocalUpdater(action, offer, { keyText, fetcher = fetch
     signal: AbortSignal.timeout(["maintenance_apply", "local_ai_install", "local_ai_repair", "acceptance_run", "runtime_diagnostics", "mobile_setup_run"].includes(action) ? 110000 :
       ["maintenance_preview", "local_ai_preview", "acceptance_preview", "acceptance_status", "mobile_setup_preview", "mobile_job_status"].includes(action) ? 90000 : 4500),
   }).catch(() => fail("updater_unavailable"));
-  if (!response.ok) fail("updater_unavailable");
+  if (!response.ok) {
+    // Surface only fixed mobile control-plane refusals, not raw upstream
+    // errors, paths, credentials or arbitrary diagnostic strings.
+    if (action === "mobile_setup_run" && response.status === 409) {
+      const payload = await response.json().catch(() => null);
+      const known = new Set([
+        "updater_busy", "mobile_setup_busy", "mobile_setup_plan_expired_or_mismatch",
+        "mobile_setup_task_untrusted_or_busy", "mobile_setup_owner_confirmation_required",
+        "mobile_setup_nonce_unavailable", "mobile_setup_queue_not_configured",
+        "mobile_setup_job_invalid_or_expired", "mobile_setup_directory_untrusted",
+        "mobile_setup_job_unavailable", "mobile_setup_job_untrusted",
+        "mobile_setup_job_write_failed", "mobile_setup_published_job_unverified",
+        "mobile_setup_task_start_failed", "mobile_setup_queue_unconfirmed",
+        "mobile_setup_unavailable",
+      ]);
+      if (payload && Object.keys(payload).join() === "error" && known.has(payload.error))
+        return { status: "refused", code: payload.error, completion_verified: false,
+          starts_model: false, key_sync: "not_checked", listener_identity: "not_checked" };
+    }
+    fail("updater_unavailable");
+  }
   return response.json().catch(() => fail("updater_unavailable"));
 }
 
