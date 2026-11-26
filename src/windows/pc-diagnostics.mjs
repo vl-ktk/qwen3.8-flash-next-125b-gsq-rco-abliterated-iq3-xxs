@@ -118,6 +118,28 @@ export function normalizePcMemoryAudit(raw, nvidia) {
   };
 }
 
+function normalizeMobileAclDiagnostic(raw) {
+  if (!Array.isArray(raw) || raw.length > 3) return null;
+  const roles = new Set(), result = [];
+  for (const row of raw) {
+    if (!record(row) || !["ktk","updater","public"].includes(row.role) || roles.has(row.role) ||
+        !["observed","unavailable","untrusted_path"].includes(row.status) ||
+        !["system","administrators","other","unknown"].includes(row.owner) ||
+        !Array.isArray(row.conflicts) || row.conflicts.length > 4) return null;
+    roles.add(row.role);
+    const conflicts = [];
+    for (const ace of row.conflicts) {
+      if (!record(ace) || !["users","authenticated_users","everyone","creator_owner","local_service","network_service","other"].includes(ace.principal) ||
+          !Number.isSafeInteger(ace.write_mask) || ace.write_mask <= 0 || ace.write_mask > 0xD0156 || (ace.write_mask & ~0xD0156) !== 0 ||
+          typeof ace.inherited !== "boolean" || !Number.isInteger(ace.inheritance) || ace.inheritance < 0 || ace.inheritance > 3 ||
+          !Number.isInteger(ace.propagation) || ace.propagation < 0 || ace.propagation > 3) return null;
+      conflicts.push({principal:ace.principal,write_mask:ace.write_mask,inherited:ace.inherited,inheritance:ace.inheritance,propagation:ace.propagation});
+    }
+    result.push({role:row.role,status:row.status,owner:row.owner,protected:bool(row.protected),conflicts,truncated:row.truncated === true});
+  }
+  return result;
+}
+
 export function normalizePcInstallDiagnostics(raw) {
   if (!record(raw)) throw Error("invalid_pc_install_diagnostics");
   const known = new Set(["KTKQwenMCP", "KTKQwenTunnel", "KTKQwenUpdater"]);
@@ -142,6 +164,7 @@ export function normalizePcInstallDiagnostics(raw) {
     task_last_result: integer(report.task_last_result, 0xFFFFFFFF),
     task_last_run_utc: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(report.task_last_run_utc ?? "") ? report.task_last_run_utc : null,
   } : null;
+  if (sync && report.version === "0.18.68" && report.mobile_acl !== undefined) sync.mobile_acl = normalizeMobileAclDiagnostic(report.mobile_acl);
   const systemReport = record(raw.system_task_diagnostic) ? raw.system_task_diagnostic : null;
   const reportTime = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value) ? value : null;
   const upgrade = record(raw.updater_upgrade) ? raw.updater_upgrade : null;

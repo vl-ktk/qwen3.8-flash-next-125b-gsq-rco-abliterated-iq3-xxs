@@ -468,3 +468,16 @@ test("0.18.67 preserves fixed migration failure categories and rejects unsafe ro
   assert.match(runner, /throw 'user_runner_rollback_required'/);
   assert.match(unified, /\^user_runner_\[a-z_\]\{3,55\}\$/);
 });
+
+test("0.18.68 reports fixed ACL conflict classes without changing the ancestor validation",async()=>{
+  const unified=await readFile(new URL("../../scripts/Apply-KTKUnifiedRelease.ps1",import.meta.url),"utf8");
+  const runner=await readFile(new URL("../../scripts/Sync-KTKUserRunner.ps1",import.meta.url),"utf8");
+  const block=unified.slice(unified.indexOf("function Get-KTKMobileAclDiagnostic"),unified.indexOf("# One bounded, non-secret status"));
+  assert.match(block,/Get-Acl -LiteralPath \$dir.path/);
+  assert.match(block,/write_mask=\$mask/);
+  assert.match(block,/conflicts.Count -ge 4/);
+  assert.match(block,/inheritance=\[int\]\$ace.InheritanceFlags;propagation=\[int\]\$ace.PropagationFlags/);
+  assert.doesNotMatch(block,/Set-Acl|icacls|Remove-Item|WriteAllText/);
+  assert.match(unified,/\$report.mobile_acl = @\(Get-KTKMobileAclDiagnostic\)/);
+  assert.match(runner,/throw 'user_runner_mobile_acl_existing_write_untrusted'/);
+});

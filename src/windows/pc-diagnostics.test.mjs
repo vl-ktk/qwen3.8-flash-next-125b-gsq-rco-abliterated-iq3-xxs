@@ -411,3 +411,16 @@ test("Windows 11 diagnostic queries are static, bounded and read-only even when 
     await assert.rejects(() => runPowerShellQuery(name, {}, { platform: "linux" }), /windows_unavailable/);
   }
 });
+
+test("mobile ancestor ACL receipt is bounded and contains only fixed role and permission classes",()=>{
+  const row={role:"ktk",status:"observed",owner:"administrators",protected:false,truncated:false,
+    conflicts:[{principal:"users",write_mask:4,inherited:true,inheritance:2,propagation:2,sid:"PRIVATE_SID"}],path:"PRIVATE_PATH"};
+  const input={...raw.pc_install_diagnostics,user_runner_sync:{code:"user_runner_mobile_acl_existing_write_untrusted",version:"0.18.68",mobile_acl:[row]}};
+  const report=normalizePcInstallDiagnostics(input).user_runner_sync;
+  assert.deepEqual(report.mobile_acl,[{role:"ktk",status:"observed",owner:"administrators",protected:false,truncated:false,
+    conflicts:[{principal:"users",write_mask:4,inherited:true,inheritance:2,propagation:2}]}]);
+  assert.doesNotMatch(JSON.stringify(report),/PRIVATE/);
+  for(const invalid of [[row,row],[{...row,role:"arbitrary_path"}],[{...row,conflicts:[{...row.conflicts[0],write_mask:1}]}],[{...row,conflicts:[{...row.conflicts[0],write_mask:4294967300}]}],[{...row,conflicts:[{...row.conflicts[0],principal:"PRIVATE_SID"}]}],[{...row,conflicts:Array(5).fill(row.conflicts[0])}]]){
+    assert.equal(normalizePcInstallDiagnostics({...input,user_runner_sync:{...input.user_runner_sync,mobile_acl:invalid}}).user_runner_sync.mobile_acl,null);
+  }
+});
