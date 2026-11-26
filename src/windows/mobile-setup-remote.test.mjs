@@ -128,3 +128,15 @@ test("sealed pairing import is bound to one confirmed plan",async()=>{
   assert.deepEqual(normalizeMobileSetupEvidence({...ready,job:j,report:p},now).result.pairing,pub);
   assert.equal(normalizeMobileSetupEvidence({...ready,job:j,report:{...p,pairing:{...pub,d:"PRIVATE"}}},now).status,"unknown");
 });
+
+ test("scheduler last-run metadata is bounded and cannot prove job completion",()=>{
+  const raw={...ready,job,task_last_result:28,task_last_run_utc:new Date(now).toISOString()};
+  const status=normalizeMobileSetupEvidence(raw,now);
+  assert.equal(status.pending,true);assert.equal(status.result,null);
+  assert.deepEqual(status.task_execution,{last_result:28,last_run_utc:raw.task_last_run_utc,last_run_matches_attempt_window:true});
+  const stale=normalizeMobileSetupEvidence({...raw,task_last_run_utc:new Date(now-60000).toISOString()},now);
+  assert.equal(stale.task_execution.last_run_matches_attempt_window,false);
+  assert.equal(normalizeMobileSetupEvidence({...raw,task_last_result:4294967296},now).task_execution,undefined);
+  assert.equal(normalizeMobileSetupEvidence({...raw,task_last_run_utc:new Date(now+1000).toISOString()},now).task_execution,undefined);
+  assert.equal(normalizeMobileSetupEvidence({...raw,task_trusted:false},now).task_execution,undefined);
+});
