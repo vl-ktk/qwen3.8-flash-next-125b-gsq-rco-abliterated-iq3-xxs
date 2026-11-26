@@ -1,3 +1,9 @@
+## 0.18.71 diagnostic candidate — 27.11.2026 (Kyiv)
+
+- Live .70 pairing_prepare was owner-confirmed; run returned queued, attempt 2c4361d51ad5c29eb6a5c42a67700857. Subsequent polls were Ready/queued_or_awaiting_start, then Ready/expired_without_report, pending false, result null. No key or inference evidence. Do not reuse confirmation. All three services and parent ACL health verified; actual task failure unknown.
+- Source candidate adds fixed process exit codes for failure stages even before any trusted job receipt can be written, and reads only numeric last task result and timestamp from already-verified fixed task via SYSTEM. Timestamp is correlated to attempt window, not claimed as proof of execution or completion. Tests added for privacy, stage mapping, and stale metadata. No new action or permission, no live changes; packaging/version bump and CI still pending.
+- Live .70 rollback checkpoint: Windows .70, Worker a1531775-e6d8-42c1-a7e9-0e0f45bbe6ec. Next: version and test candidate, deploy if approved, inspect old scheduler result before any new key attempt. If result shows no interactive user or access failure, diagnose that actual condition rather than blind retries.
+
 ## Live 0.18.70 — 27.11.2026 (Kyiv)
 
 - Final candidate CI Edge 45901205687 and Windows 45901205745 SUCCESS; PR #151 merged d65b36ed8038b723e3f6816f3869fce972d9d042. GitHub prerelease ktk-update-v0.18.70 observed directly: KTK-Update-0.18.70.zip 58.9 MB, published asset SHA256 d71901d242df35becacbeb6e1b982fbf8ceab9bda55ba8d390473e73f64c26c0. Setup TEST-UNSIGNED. Independent local ZIP hashing not performed.
