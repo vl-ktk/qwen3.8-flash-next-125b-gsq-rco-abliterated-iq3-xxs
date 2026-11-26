@@ -424,3 +424,8 @@ test("mobile ancestor ACL receipt is bounded and contains only fixed role and pe
     assert.equal(normalizePcInstallDiagnostics({...input,user_runner_sync:{...input.user_runner_sync,mobile_acl:invalid}}).user_runner_sync.mobile_acl,null);
   }
 });
+
+test("0.18.69 keeps the bounded ACL diagnostic",()=>{
+  const input={...raw.pc_install_diagnostics,user_runner_sync:{code:"user_runner_mobile_acl_child_inherits",version:"0.18.69",mobile_acl:[{role:"ktk",status:"observed",owner:"administrators",protected:false,conflicts:[],truncated:false}]}};
+  assert.equal(normalizePcInstallDiagnostics(input).user_runner_sync.mobile_acl[0].role,"ktk");
+});

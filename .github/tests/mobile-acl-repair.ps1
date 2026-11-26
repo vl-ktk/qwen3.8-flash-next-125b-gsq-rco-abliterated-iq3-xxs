@@ -19,12 +19,13 @@ try {
     Set-Acl -LiteralPath $target -AclObject $acl
     $acl=Get-Acl -LiteralPath $child
     $acl.SetSecurityDescriptorSddlForm('D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)',$section)
+    $acl.SetOwner([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))
     Set-Acl -LiteralPath $child -AclObject $acl
     $env:ProgramData=$root
     $tokens=$null;$errors=$null
     $ast=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\..\scripts\Sync-KTKUserRunner.ps1')).Path,[ref]$tokens,[ref]$errors)
     if ($errors.Count -ne 0) { throw 'parse_failed' }
-    foreach ($name in @('Get-KTKMobileChildAclSnapshot','Assert-KTKMobileChildAclSnapshot','Get-KTKMobileParentAclRepair','Restore-KTKMobileAncestorMetadata')) {
+    foreach ($name in @('Get-KTKMobileChildAclSnapshot','Assert-KTKMobileChildAclSnapshot','Get-KTKMobileParentAclRepair','Restore-KTKMobileAncestorMetadata','Assert-KTKMobileParentBackupFile','Save-KTKMobileParentAclBackup')) {
         $fn=@($ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$true))
         if ($fn.Count -ne 1) { throw 'fixture_function_missing' }
         . ([scriptblock]::Create($fn[0].Extent.Text))
@@ -45,6 +46,15 @@ try {
     } | Sort-Object)
     $actual=@($afterRules.DiscretionaryAcl | ForEach-Object { '{0}:{1}:{2}' -f $_.SecurityIdentifier.Value,$_.AccessMask,[int]$_.AceFlags } | Sort-Object)
     if (($expected -join ';') -cne ($actual -join ';')) { throw 'unrelated_rights_changed' }
+    Save-KTKMobileParentAclBackup $before $after
+    Save-KTKMobileParentAclBackup $before $after
+    $backup=Join-Path $child 'mobile-parent-acl-069.backup.json'
+    Assert-KTKMobileParentBackupFile $backup
+    $saved=[IO.File]::ReadAllText($backup) | ConvertFrom-Json
+    if ($saved.before -cne $before -or $saved.after -cne $after) { throw 'backup_mismatch' }
+    $refused=$false
+    try { Save-KTKMobileParentAclBackup $before ($after+'mismatch') } catch { $refused=$true }
+    if (-not $refused) { throw 'backup_overwritten' }
     Set-Acl -LiteralPath $target -AclObject $beforeAcl
     Assert-KTKMobileChildAclSnapshot $children
     $observed=(Get-Acl -LiteralPath $target).GetSecurityDescriptorSddlForm($section)

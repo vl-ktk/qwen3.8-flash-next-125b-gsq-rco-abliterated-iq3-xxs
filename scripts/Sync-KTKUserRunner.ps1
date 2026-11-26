@@ -82,6 +82,15 @@ function Get-KTKMobileParentAclRepair($Acl) {
             $ace.IdentityReference.Value -cnotin $trusted) { throw 'user_runner_mobile_acl_repair_precondition' }
     }
 }
+function Assert-KTKMobileParentBackupFile([string]$Path) {
+    $file = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    if ($file.PSIsContainer -or $file.Length -gt 16384 -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'user_runner_mobile_acl_backup_untrusted' }
+    $security = Get-Acl -LiteralPath $Path -ErrorAction Stop
+    if (-not $security.AreAccessRulesProtected -or $security.GetOwner([Security.Principal.SecurityIdentifier]).Value -cnotin @('S-1-5-18','S-1-5-32-544')) { throw 'user_runner_mobile_acl_backup_untrusted' }
+    foreach ($entry in $security.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+        if ($entry.AccessControlType -eq 'Allow' -and $entry.IdentityReference.Value -cnotin @('S-1-5-18','S-1-5-32-544')) { throw 'user_runner_mobile_acl_backup_untrusted' }
+    }
+}
 function Save-KTKMobileParentAclBackup([string]$Before,[string]$After) {
     $updater = Join-Path $env:ProgramData 'KTK\Updater'
     $item = Get-Item -LiteralPath $updater -Force -ErrorAction Stop
@@ -98,17 +107,26 @@ function Save-KTKMobileParentAclBackup([string]$Before,[string]$After) {
     $body = [ordered]@{schema=1;before=$Before;after=$After} | ConvertTo-Json -Compress
     if ([Text.Encoding]::UTF8.GetByteCount($body) -gt 16384) { throw 'user_runner_mobile_acl_backup_untrusted' }
     if (Test-Path -LiteralPath $backup) {
-        $existing = Get-Item -LiteralPath $backup -Force -ErrorAction Stop
-        if ($existing.PSIsContainer -or $existing.Length -gt 16384 -or ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
-            [IO.File]::ReadAllText($backup) -cne $body) { throw 'user_runner_mobile_acl_backup_exists' }
+        Assert-KTKMobileParentBackupFile $backup
+        if ([IO.File]::ReadAllText($backup) -cne $body) { throw 'user_runner_mobile_acl_backup_exists' }
         return
     }
-    $stream = [IO.File]::Open($backup,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    # Set the private DACL atomically at file creation; never rely on the
+    # default security descriptor of a file inside a non-inheriting folder.
+    $fileSecurity = [Security.AccessControl.FileSecurity]::new()
+    $fileSecurity.SetAccessRuleProtection($true,$false)
+    foreach ($id in @('S-1-5-18','S-1-5-32-544')) {
+        $principal = [Security.Principal.SecurityIdentifier]::new($id)
+        $fileSecurity.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($principal,[Security.AccessControl.FileSystemRights]::FullControl,[Security.AccessControl.AccessControlType]::Allow))
+    }
+    $fileSecurity.SetOwner([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))
+    $stream = [IO.FileStream]::new($backup,[IO.FileMode]::CreateNew,[Security.AccessControl.FileSystemRights]::Write,[IO.FileShare]::None,4096,[IO.FileOptions]::None,$fileSecurity)
     try {
         $bytes = [Text.Encoding]::UTF8.GetBytes($body)
         $stream.Write($bytes,0,$bytes.Length)
         $stream.Flush($true)
     } finally { $stream.Dispose() }
+    Assert-KTKMobileParentBackupFile $backup
     if ([IO.File]::ReadAllText($backup) -cne $body) { throw 'user_runner_mobile_acl_backup_unverified' }
 }
 
