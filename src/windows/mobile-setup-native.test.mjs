@@ -78,3 +78,10 @@ test("existing non-regular job is refused even if inspection was stale",async t=
   await assert.rejects(queueKtkMobileSetupJob(job,{...f.options,inspect:async()=>ready}),/job_untrusted/);
   assert.equal(f.calls.length,0);
 });
+
+ test("native mobile inspection projects only bounded scheduler execution metadata", async()=>{
+  const raw={...ready,task_last_result:28,task_last_run_utc:new Date(now).toISOString(),private:"SECRET"};
+  const inspect=async value=>inspectKtkMobileSetupTask({platform:"win32",invokeCommand:async()=>({stdout:encoded(value)})});
+  assert.deepEqual(await inspect(raw),{...ready,task_last_result:28,task_last_run_utc:raw.task_last_run_utc});
+  for(const bad of [{...raw,task_last_result:-1},{...raw,task_last_result:4294967296},{...raw,task_last_run_utc:"PRIVATE"}])assert.deepEqual(await inspect(bad),ready);
+});
