@@ -1,3 +1,7 @@
+## 0.18.71 versioned candidate checkpoint
+
+- Initial PR #152 diagnostic CI passed: Edge 45903917218, Windows 45903917392. Version bump now staged across packaging, explicit upgrade gates, test expectations and fixed mobile paths; previous .70 retained. Final versioned CI and release asset not yet verified. Live ALEX .70 ready at 22:26:53Z; no new key request. Next after versioned CI: merge, verify published release digest, recheck current deployed Worker and ALEX, approve catalog entry, update, then read existing scheduler evidence before any new job. No production modifications in this checkpoint.
+
 ## 0.18.71 diagnostic candidate — 27.11.2026 (Kyiv)
 
 - Live .70 pairing_prepare was owner-confirmed; run returned queued, attempt 2c4361d51ad5c29eb6a5c42a67700857. Subsequent polls were Ready/queued_or_awaiting_start, then Ready/expired_without_report, pending false, result null. No key or inference evidence. Do not reuse confirmation. All three services and parent ACL health verified; actual task failure unknown.
