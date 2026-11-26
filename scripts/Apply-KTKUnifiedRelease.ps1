@@ -17,8 +17,8 @@ $diagnosticOnly = $Version -ceq '0.18.37'
 # 0.18.41 only synchronizes the existing trusted interactive task runner to
 # the audited no-inference payload and retries its SAME approved repair job.
 # Versions 0.18.43/44 refresh the user runner without queueing or starting work.
-$userRunnerOnly = $Version -in @('0.18.41','0.18.43','0.18.44','0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67')
-$acceptanceRelease = $Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67')
+$userRunnerOnly = $Version -in @('0.18.41','0.18.43','0.18.44','0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67','0.18.68')
+$acceptanceRelease = $Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67','0.18.68')
 $rotateUpdater = $updaterUpgradeOnly -or $acceptanceRelease
 # The already-installed 0.18.12 updater launches PowerShell with an explicit
 # limited environment and no PATH. Repair native command lookup INSIDE the
@@ -156,7 +156,7 @@ function Write-KTKUpgradeRegistration([hashtable]$Value) {
     } catch { Write-Output 'KTK_UPDATER_UPGRADE_REGISTRATION_RECEIPT_UNAVAILABLE' }
 }
 $upgradeRegistration = @{schema=1;version=$Version;at=[DateTime]::UtcNow.ToString('o');status='attempted';code=$null}
-if ($Version -in @('0.18.36','0.18.38','0.18.39','0.18.40','0.18.42','0.18.45','0.18.46','0.18.47','0.18.48','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67')) { Write-KTKUpgradeRegistration $upgradeRegistration }
+if ($Version -in @('0.18.36','0.18.38','0.18.39','0.18.40','0.18.42','0.18.45','0.18.46','0.18.47','0.18.48','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67','0.18.68')) { Write-KTKUpgradeRegistration $upgradeRegistration }
 
 # The live MCP transaction always gets its normal health gate and rollback.
 & (Join-Path $PackagePath 'Maintain-KTKMCP.ps1') -Action Update -PackagePath $PackagePath -Resume -UpdaterApproved
