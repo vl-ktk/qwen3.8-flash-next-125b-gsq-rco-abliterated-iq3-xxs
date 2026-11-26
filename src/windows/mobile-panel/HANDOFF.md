@@ -1,3 +1,11 @@
+## 0.18.68 bounded ACL diagnosis candidate — 26.11.2026
+
+- Verified ALEX .67 installed and healthy, exact failure user_runner_mobile_acl_existing_write_untrusted remains at 18:51:54Z. Source main 352e3191eabc4b0c152051bc855de301ff985e2c; installed release b5333e604e53bf4386d7920b27238106481e7aed. Existing MCP tools do not expose ACL details. No arbitrary shell or external access used.
+- Candidate .68 reports fixed directory roles ktk/updater/public, owner class, inheritance protection, up to four conflicting Allow ACE classes per directory (write mask, inherited, inheritance and propagation flags); no raw path, SID, username, SDDL or secret. Uses existing SYSTEM release receipt and bounded LocalService diagnostic normalization. Does NOT alter original strict ACL checks, grant extra permissions or remove existing ACEs. Keeps approved metadata-only grant, retries only the fixed runner migration; no model job. New .68 version/path/rotation 068, older release history retained. Native isolated ACL fixture and source regressions added. CI pending.
+- Actual cause beyond write-mask overlap still unknown. After validated release inspect pc_install_diagnostics.user_runner_sync.mobile_acl and decide targeted fix using real evidence. No production mutation in this checkpoint. Live .67 and Cloudflare 58511a83-efa4-4932-9241-aadd96b17d12 unchanged, mobile disabled, key not synced. Rollback source 352e3191eabc4b0c152051bc855de301ff985e2c; Windows .67.
+
+---
+
 ## Live 0.18.67: precise original-user migration blocker — 26.11.2026 (Kyiv)
 
 - Owner continued the approved mobile rollout. PR 148 source dd48c5546eeeb87d7843dfea2752d5f1be61cc3b; Windows CI 45717052217 and Edge 45717052215 SUCCESS. Merged exact b5333e604e53bf4386d7920b27238106481e7aed, previous main faa03f8a1df24f5168f8988e261915f4ef23ff95. Main Edge 45878460561 and verified release 45878460674 SUCCESS. Immutable prerelease ktk-update-v0.18.67, outer ZIP SHA256 62edc5a6cd77c7d6d26e375a6e56e99f349325e8bb54f8dc9646390af7b08c7f.

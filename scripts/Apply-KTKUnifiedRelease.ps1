@@ -17,8 +17,8 @@ $diagnosticOnly = $Version -ceq '0.18.37'
 # 0.18.41 only synchronizes the existing trusted interactive task runner to
 # the audited no-inference payload and retries its SAME approved repair job.
 # Versions 0.18.43/44 refresh the user runner without queueing or starting work.
-$userRunnerOnly = $Version -in @('0.18.41','0.18.43','0.18.44','0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67')
-$acceptanceRelease = $Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67')
+$userRunnerOnly = $Version -in @('0.18.41','0.18.43','0.18.44','0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67','0.18.68')
+$acceptanceRelease = $Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67','0.18.68')
 $rotateUpdater = $updaterUpgradeOnly -or $acceptanceRelease
 # The already-installed 0.18.12 updater launches PowerShell with an explicit
 # limited environment and no PATH. Repair native command lookup INSIDE the
@@ -156,7 +156,7 @@ function Write-KTKUpgradeRegistration([hashtable]$Value) {
     } catch { Write-Output 'KTK_UPDATER_UPGRADE_REGISTRATION_RECEIPT_UNAVAILABLE' }
 }
 $upgradeRegistration = @{schema=1;version=$Version;at=[DateTime]::UtcNow.ToString('o');status='attempted';code=$null}
-if ($Version -in @('0.18.36','0.18.38','0.18.39','0.18.40','0.18.42','0.18.45','0.18.46','0.18.47','0.18.48','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67')) { Write-KTKUpgradeRegistration $upgradeRegistration }
+if ($Version -in @('0.18.36','0.18.38','0.18.39','0.18.40','0.18.42','0.18.45','0.18.46','0.18.47','0.18.48','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67','0.18.68')) { Write-KTKUpgradeRegistration $upgradeRegistration }
 
 # The live MCP transaction always gets its normal health gate and rollback.
 & (Join-Path $PackagePath 'Maintain-KTKMCP.ps1') -Action Update -PackagePath $PackagePath -Resume -UpdaterApproved
@@ -177,6 +177,49 @@ if (-not ($updaterUpgradeOnly -or $diagnosticOnly)) { try {
     if ($runnerCode -cnotmatch '^user_runner_[a-z_]{3,55}$') { $runnerCode = 'user_runner_sync_failed' }
     Write-Output 'KTK_USER_RUNNER_SYNC_DEFERRED'
 } }
+# Read-only bounded diagnostic; never disclose raw SID, SDDL, paths or account names.
+function Get-KTKMobileAclDiagnostic {
+    $trusted = @('S-1-5-18','S-1-5-32-544')
+    $writeMask = [long]([Security.AccessControl.FileSystemRights]::Write -bor [Security.AccessControl.FileSystemRights]::Delete -bor [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor [Security.AccessControl.FileSystemRights]::ChangePermissions -bor [Security.AccessControl.FileSystemRights]::TakeOwnership)
+    $ktk = Join-Path $env:ProgramData 'KTK'
+    $updater = Join-Path $ktk 'Updater'
+    $dirs = @(@{role='ktk';path=$ktk},@{role='updater';path=$updater},@{role='public';path=(Join-Path $updater 'public')})
+    $out = @()
+    foreach ($dir in $dirs) {
+        $record = [ordered]@{role=$dir.role;status='unavailable';owner='unknown';protected=$null;conflicts=@();truncated=$false}
+        try {
+            $item = Get-Item -LiteralPath $dir.path -Force -ErrorAction Stop
+            if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+                $record.status='untrusted_path'; $out += $record; break
+            }
+            $acl = Get-Acl -LiteralPath $dir.path -ErrorAction Stop
+            $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+            $record.owner = $(if ($owner -ceq 'S-1-5-18') {'system'} elseif ($owner -ceq 'S-1-5-32-544') {'administrators'} else {'other'})
+            $record.protected = [bool]$acl.AreAccessRulesProtected
+            foreach ($ace in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+                $mask = [long]$ace.FileSystemRights -band $writeMask
+                $sid = $ace.IdentityReference.Value
+                if ($ace.AccessControlType -ne 'Allow' -or $mask -eq 0 -or $sid -cin $trusted) { continue }
+                if ($record.conflicts.Count -ge 4) { $record.truncated=$true; continue }
+                $class = switch -Exact ($sid) {
+                    'S-1-5-32-545' {'users'}
+                    'S-1-5-11' {'authenticated_users'}
+                    'S-1-1-0' {'everyone'}
+                    'S-1-3-0' {'creator_owner'}
+                    'S-1-5-19' {'local_service'}
+                    'S-1-5-20' {'network_service'}
+                    default {'other'}
+                }
+                $record.conflicts += [ordered]@{principal=$class;write_mask=$mask;inherited=[bool]$ace.IsInherited;
+                    inheritance=[int]$ace.InheritanceFlags;propagation=[int]$ace.PropagationFlags}
+            }
+            $record.status='observed'
+        } catch { $record.status='unavailable'; $record.conflicts=@(); $record.truncated=$false }
+        $out += $record
+    }
+    return $out
+}
+
 # One bounded, non-secret status for the LocalService diagnostic reader. The
 # old resident SYSTEM updater cannot expose new fields until it is restarted.
 # Reporting is optional and never blocks a successful MCP transaction.
@@ -186,6 +229,7 @@ try {
     if (-not (Test-Path -LiteralPath $reportRoot -PathType Container) -or
         ([IO.File]::GetAttributes($reportRoot) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'user_runner_report_directory_untrusted' }
     $report = @{schema=1;code=$runnerCode;version=$Version;at=[DateTime]::UtcNow.ToString('o')}
+    if ($Version -ceq '0.18.68') { $report.mobile_acl = @(Get-KTKMobileAclDiagnostic) }
     try {
         if ($runnerCode -eq 'approved_job_requeued') { Start-Sleep -Milliseconds 5000 }
         $task = Get-ScheduledTask -TaskName 'KTKQwenUserUpdater' -TaskPath '\' -ErrorAction Stop
@@ -195,7 +239,7 @@ try {
         $report.task_last_run_utc = $taskInfo.LastRunTime.ToUniversalTime().ToString('o')
     } catch { $report.task_state = 'unknown' }
     $temporary = $reportPath + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
-    [IO.File]::WriteAllText($temporary, ($report | ConvertTo-Json -Compress))
+    [IO.File]::WriteAllText($temporary, ($report | ConvertTo-Json -Depth 8 -Compress))
     if (Test-Path -LiteralPath $reportPath -PathType Leaf) {
         if (([IO.File]::GetAttributes($reportPath) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'user_runner_report_untrusted' }
         $reportBackup = $reportPath + '.' + [guid]::NewGuid().ToString('N') + '.bak'

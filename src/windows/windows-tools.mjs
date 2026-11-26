@@ -288,13 +288,14 @@ $runnerSync = $null
 try {
   $runnerPath = Join-Path $env:ProgramData 'KTK\\QwenMCP\\state\\user-runner-sync.json'
   $runnerFile = Get-Item -LiteralPath $runnerPath -ErrorAction SilentlyContinue
-  if ($runnerFile -and $runnerFile.Length -gt 0 -and $runnerFile.Length -le 2048 -and
+  if ($runnerFile -and $runnerFile.Length -gt 0 -and $runnerFile.Length -le 8192 -and
       ($runnerFile.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) {
     $state = Get-Content -LiteralPath $runnerPath -Raw -ErrorAction Stop | ConvertFrom-Json
     if ($state.schema -eq 1) {
       $runnerSync = [pscustomobject]@{ code=$state.code; version=$state.version; at=$state.at
         task_state=$state.task_state; task_last_result=$state.task_last_result
-        task_last_run_utc=$state.task_last_run_utc }
+        task_last_run_utc=$state.task_last_run_utc
+        mobile_acl=$(if ($state.PSObject.Properties['mobile_acl']) { $state.mobile_acl } else { $null }) }
     }
   }
 } catch {}
@@ -434,7 +435,7 @@ try {
   $task = Get-ScheduledTask -TaskName 'KTKQwenMobilePanel' -TaskPath '\\' -ErrorAction Stop
   $state = [string]$task.State
   if ($state -in @('Ready','Running','Queued','Disabled')) { $out.task_state = $state }
-  $releaseRoot = Join-Path $env:ProgramData 'KTK\\Updater\\public\\release-0.18.67'
+  $releaseRoot = Join-Path $env:ProgramData 'KTK\\Updater\\public\\release-0.18.68'
   $taskRoot = $root
   if ([string]$task.Actions[0].WorkingDirectory -ceq $releaseRoot) { $taskRoot = $releaseRoot }
   $node = Join-Path $taskRoot 'bin\\node.exe'
