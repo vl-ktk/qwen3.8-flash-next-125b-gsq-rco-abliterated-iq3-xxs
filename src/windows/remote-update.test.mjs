@@ -494,3 +494,18 @@ test("0.18.69 repairs only the observed parent Users write mask with protected-c
   assert.match(s,/if \(\$item.repair\) \{ Assert-KTKMobileChildAclSnapshot \$item.children \}/);
   assert.match(s,/user_runner_mobile_acl_rollback_required/);
 });
+
+
+test("mobile setup run returns only bounded structured refusals from authenticated updater", async () => {
+  const keyText = randomBytes(32).toString("base64url");
+  const plan_id = "a".repeat(32);
+  const args = { plan_id, confirmation: "CONFIRM KTK MOBILE SETUP " + plan_id };
+  for (const code of ["mobile_setup_plan_expired_or_mismatch", "mobile_setup_task_start_failed", "mobile_setup_published_job_unverified", "updater_busy"]) {
+    const result = await callLocalUpdater("mobile_setup_run", args, { keyText, fetcher: async () => new Response(JSON.stringify({error:code}), {status:409}) });
+    assert.deepEqual(result, {status:"refused", code, completion_verified:false, starts_model:false, key_sync:"not_checked", listener_identity:"not_checked"});
+  }
+  for (const [status, payload] of [[403,{error:"mobile_setup_busy"}], [409,{error:"private_error"}], [409,{error:"mobile_setup_busy", detail:"private"}]]) {
+    await assert.rejects(callLocalUpdater("mobile_setup_run", args, { keyText, fetcher: async () => new Response(JSON.stringify(payload), {status}) }), /updater_unavailable/);
+  }
+  await assert.rejects(callLocalUpdater("mobile_setup_run", args, { keyText, fetcher: async () => new Response("not json", {status:409}) }), /updater_unavailable/);
+});
