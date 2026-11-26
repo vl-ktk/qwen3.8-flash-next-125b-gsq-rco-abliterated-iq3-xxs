@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readProtectedMobileSetupJob, runFixedMobileSetupAction, runMobileSetupJob, validateMobileSetupJob } from "./Run-KTKMobileSetup.mjs";
+import { classifyMobileSetupExit, readProtectedMobileSetupJob, runFixedMobileSetupAction, runMobileSetupJob, validateMobileSetupJob } from "./Run-KTKMobileSetup.mjs";
 const now = 1800000000000;
 const job = { schema: 1, action: "provision_key", attempt: "1".repeat(32), created_at: now - 1000, expires_at: now + 119000 };
 function fixture(overrides = {}) {
@@ -112,4 +112,17 @@ test("pairing runner exposes only public parameters and accepts bounded cipherte
   const result=await runMobileSetupJob(g.options);
   assert.equal(result.pairing_imported,true);assert.equal(result.key_state,"verified");assert.equal(result.key_sync,"not_checked");
   assert.equal(Object.hasOwn(result,"pairing"),false);
+});
+
+ test("mobile runner reports bounded failure stages through task exit codes", async () => {
+  for (const [override, code] of [
+    [{verifyUser:async()=>{throw Error("private");}},21],
+    [{readJob:async()=>{throw Error("private");}},22],
+    [{acquireLock:async()=>{throw Error("private");}},26],
+    [{consume:async()=>{throw Error("private");}},27],
+    [{run:async()=>{throw Object.assign(Error("private"),{code:"mobile_setup_fixed_script_failed"});}},28],
+    [{run:async()=>"invalid"},29],
+    [{report:async()=>{throw Error("private");}},30],
+  ]) {const f=fixture(override);await assert.rejects(runMobileSetupJob(f.options), e=>classifyMobileSetupExit(e)===code);}
+  assert.equal(classifyMobileSetupExit(Error("private")),1);
 });
