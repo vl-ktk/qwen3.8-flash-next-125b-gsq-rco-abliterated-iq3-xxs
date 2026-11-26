@@ -1,3 +1,11 @@
+## 0.18.69 exact inherited Users write-mask repair candidate — 26.11.2026
+
+- ALEX .68 installed, all three services Running, receipt still reports exactly one KTK inherited Users allow write-mask 278; Updater/public protected and no conflicts. Current main b013514b20dc0c1f7b29164ae23ccf90bc008d6a, installed source 1eb85ae8416a5a4e87ffa089544df4e51cc22553. Live Edge bc3e41ce-4c9d-4f02-a9c6-67f5fa41de03 unchanged.
+- .69 candidate converts the existing simple canonical parent allow ACEs to explicit rules and removes only the observed 0x116 write bits from the one exact inherited BUILTIN/Users ContainerInherit ACE. No changes to ProgramData or child ACLs. Refuses different ACL evidence, complex/deny rules, non-admin owner, reparses, more than 64 immediate children, any inheriting immediate child or changed child DACL. Before applying it stores the before/after DACL in an atomic create-only SYSTEM/admin protected backup at fixed Updater/mobile-parent-acl-069.backup.json; verifies the exact parent/child snapshot and existing narrow metadata grant. Existing rollback restores and checks prior DACL, refuses concurrent change. The persistent backup remains local; no raw ACL/sid output. Native fixture exercises exact mask, unchanged other rules, protected children, backup, refusal, rollback. Actual descendant protections and native DACL round-trip behavior on ALEX are not yet established. No guarantee a live retry will succeed.
+- New version .69, fixed release path, rotation 069, diagnostic retained. CI pending; source only. No live ACL change, no production deployment or secret sync. Apply only after CI and explicit owner approval of this precise change; original parent inheritance will become disabled with the retained ACEs converted to explicit. If child guard refuses, do not broaden changes. Live rollback .68 and Edge version above. Keep model untouched.
+
+---
+
 ## Live 0.18.68: actual ACL evidence — 26.11.2026 (Kyiv)
 
 - Exact candidate 0f7a1d2cafb36b5bc2fb3d1d37c044394547b35e, Windows CI 45879640656 and Edge 45879640637 SUCCESS. PR 149 merged exact 1eb85ae8416a5a4e87ffa089544df4e51cc22553. Main Edge 45880165894 and release 45880165913 SUCCESS. Immutable prerelease ktk-update-v0.18.68, outer ZIP sha256 75fdb5d3fd4585b536f734643151111d0cf509ccd57440b20ebc3e4005f4db7b.
