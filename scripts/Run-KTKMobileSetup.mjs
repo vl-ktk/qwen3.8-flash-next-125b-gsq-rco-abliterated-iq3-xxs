@@ -11,6 +11,33 @@ import { exclusiveUserLock } from "./Run-KTKLocalAIJob.mjs";
 const invoke = promisify(execFile);
 const fail = code => { throw Object.assign(new Error(code), { code }); };
 const ACTIONS = Object.freeze(["inspect_key", "provision_key", "start_listener", "pairing_prepare", "pairing_import"]);
+
+ // Distinct fixed process exit codes let Task Scheduler report pre-receipt
+ // failures without exposing PowerShell output, identity, paths or keys.
+export const MOBILE_SETUP_EXIT_CODES = Object.freeze({
+  mobile_setup_interactive_user_required: 20,
+  mobile_setup_user_verification_failed: 21,
+  mobile_setup_job_read_failed: 22,
+  mobile_setup_job_untrusted: 23,
+  mobile_setup_job_invalid_or_expired: 24,
+  mobile_setup_directory_untrusted: 25,
+  mobile_setup_lock_failed: 26,
+  mobile_setup_consume_failed: 27,
+  mobile_setup_fixed_script_failed: 28,
+  mobile_setup_response_invalid: 29,
+  mobile_setup_report_failed: 30,
+  mobile_setup_action_denied: 31,
+  mobile_setup_pairing_invalid: 32,
+  mobile_setup_unlock_failed: 33,
+});
+export function classifyMobileSetupExit(error) {
+  return Object.hasOwn(MOBILE_SETUP_EXIT_CODES, error?.code) ? MOBILE_SETUP_EXIT_CODES[error.code] : 1;
+}
+async function fixedStage(fn, code, preserve = []) {
+  try { return await fn(); }
+  catch (error) { if (preserve.includes(error?.code)) throw error; fail(code); }
+}
+
 const validEnvelope = v => v != null && typeof v === "object" && !Array.isArray(v) &&
   Object.keys(v).sort().join() === "ciphertext,pairing_id" &&
   typeof v.pairing_id === "string" && /^[a-f0-9]{48}$/.test(v.pairing_id) &&
@@ -158,8 +185,8 @@ export async function runMobileSetupJob({
       !path.win32.isAbsolute(localAppData) ||
       /\\Windows\\(?:ServiceProfiles|System32\\config\\systemprofile)/i.test(localAppData))
     fail("mobile_setup_interactive_user_required");
-  await verifyUser(localAppData);
-  const job = validateMobileSetupJob(await readJob(), now());
+  await fixedStage(() => verifyUser(localAppData), "mobile_setup_user_verification_failed");
+  const job = validateMobileSetupJob(await fixedStage(() => readJob(), "mobile_setup_job_read_failed", ["mobile_setup_job_untrusted"]), now());
   const dir = path.win32.join(localAppData, "KTK", "LocalAI");
   const checkDirectories = async () => {
     for (const folder of [localAppData, path.win32.join(localAppData, "KTK"), dir]) {
@@ -167,7 +194,7 @@ export async function runMobileSetupJob({
       if (!meta.isDirectory() || meta.isSymbolicLink()) fail("mobile_setup_directory_untrusted");
     }
   };
-  await checkDirectories();
+  await fixedStage(checkDirectories, "mobile_setup_directory_untrusted");
   const save = report ?? (async value => {
     await checkDirectories();
     const target = path.win32.join(dir, "mobile-setup-result.json");
@@ -177,16 +204,18 @@ export async function runMobileSetupJob({
     await writeFile(temp, JSON.stringify(value) + "\n", { flag: "wx", mode: 0o600 });
     await rename(temp, target);
   });
-  const unlock = await acquireLock();
+  const unlock = await fixedStage(acquireLock, "mobile_setup_lock_failed");
   try {
     // Recheck expiry under the lock. Consume before any key or task mutation.
     validateMobileSetupJob(job, now());
-    if (consume) await consume(job);
-    else {
-      const file = await open(path.win32.join(dir, "mobile-setup-consumed-" + job.attempt + ".json"), "wx", 0o600);
-      try { await file.writeFile(JSON.stringify({ attempt: job.attempt, at: now() })); }
-      finally { await file.close(); }
-    }
+    await fixedStage(async () => {
+      if (consume) await consume(job);
+      else {
+        const file = await open(path.win32.join(dir, "mobile-setup-consumed-" + job.attempt + ".json"), "wx", 0o600);
+        try { await file.writeFile(JSON.stringify({ attempt: job.attempt, at: now() })); }
+        finally { await file.close(); }
+      }
+    }, "mobile_setup_consume_failed");
     const result = job.action === "pairing_import" ? await run(job.action, { pairing: job.pairing }) : await run(job.action);
     const allowed = job.action === "inspect_key" ? ["KTK_MOBILE_KEY_ABSENT", "KTK_MOBILE_KEY_VERIFIED"] :
       job.action === "provision_key" ? ["KTK_MOBILE_KEY_VERIFIED"] : job.action === "pairing_import" ? ["KTK_MOBILE_PAIRING_IMPORTED"] : ["KTK_MOBILE_LISTENER_START_REQUESTED"];
@@ -197,15 +226,15 @@ export async function runMobileSetupJob({
       listener_state: job.action === "start_listener" ? "start_requested" : "not_checked",
       model_started: false, inference_tested: false, key_sync: "not_checked",
       ...(job.action === "pairing_prepare" ? { pairing: result } : job.action === "pairing_import" ? { pairing_imported: true } : {}) };
-    await save(receipt);
+    await fixedStage(() => save(receipt), "mobile_setup_report_failed");
     return receipt;
-  } finally { await unlock(); }
+  } finally { await fixedStage(unlock, "mobile_setup_unlock_failed"); }
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
   if (process.argv.length !== 2) fail("mobile_setup_arguments_denied");
-  runMobileSetupJob().then(value => process.stdout.write(JSON.stringify(value) + "\n"), () => {
+  runMobileSetupJob().then(value => process.stdout.write(JSON.stringify(value) + "\n"), error => {
     // Never forward PowerShell stdout/stderr, a key or filesystem paths.
     process.stderr.write('{"status":"failed","code":"mobile_setup_failed"}\n');
-    process.exitCode = 1;
+    process.exitCode = classifyMobileSetupExit(error);
   });
 }
