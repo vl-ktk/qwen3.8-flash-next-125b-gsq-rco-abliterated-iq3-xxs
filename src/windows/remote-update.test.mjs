@@ -481,3 +481,16 @@ test("0.18.68 reports fixed ACL conflict classes without changing the ancestor v
   assert.match(unified,/\$report.mobile_acl = @\(Get-KTKMobileAclDiagnostic\)/);
   assert.match(runner,/throw 'user_runner_mobile_acl_existing_write_untrusted'/);
 });
+
+test("0.18.69 repairs only the observed parent Users write mask with protected-child guard and persistent backup",async()=>{
+  const s=await readFile(new URL("../../scripts/Sync-KTKUserRunner.ps1",import.meta.url),"utf8");
+  assert.match(s,/\$mask -ne 278/);
+  assert.match(s,/\[int\]\$ace.AceFlags -ne 18/);
+  assert.match(s,/\$ace.AccessMask = \$ace.AccessMask -band \(-bnot 278\)/);
+  assert.match(s,/\$count -ne 1/);
+  assert.match(s,/if \(-not \$childAcl.AreAccessRulesProtected\)/);
+  assert.match(s,/Save-KTKMobileParentAclBackup \$item.before \$item.after/);
+  assert.match(s,/FileMode\]::CreateNew/);
+  assert.match(s,/if \(\$item.repair\) \{ Assert-KTKMobileChildAclSnapshot \$item.children \}/);
+  assert.match(s,/user_runner_mobile_acl_rollback_required/);
+});

@@ -19,6 +19,99 @@ if ($Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','
         'runtime\local-ai-acceptance-remote.mjs')
     $files += $newFiles
 }
+# .69 repair of the exact observed inherited BUILTIN\Users rule.
+# No change to ProgramData, no recursion, no child permission mutation.
+function Get-KTKMobileChildAclSnapshot {
+    $ktk = Join-Path $env:ProgramData 'KTK'
+    $children = @(Get-ChildItem -LiteralPath $ktk -Force -ErrorAction Stop)
+    if ($children.Count -gt 64) { throw 'user_runner_mobile_acl_children_unverified' }
+    $snapshot = [ordered]@{}
+    foreach ($child in $children) {
+        if (($child.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'user_runner_mobile_acl_child_untrusted' }
+        $childAcl = Get-Acl -LiteralPath $child.FullName -ErrorAction Stop
+        # A protected child does not inherit the changed parent DACL.
+        if (-not $childAcl.AreAccessRulesProtected) { throw 'user_runner_mobile_acl_child_inherits' }
+        $snapshot[$child.Name] = $childAcl.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access)
+    }
+    return $snapshot
+}
+function Assert-KTKMobileChildAclSnapshot($Expected) {
+    $actual = Get-KTKMobileChildAclSnapshot
+    if ($actual.Count -ne $Expected.Count) { throw 'user_runner_mobile_acl_children_changed' }
+    foreach ($name in $Expected.Keys) {
+        if (-not $actual.Contains($name) -or $actual[$name] -cne $Expected[$name]) { throw 'user_runner_mobile_acl_children_changed' }
+    }
+}
+function Get-KTKMobileParentAclRepair($Acl) {
+    $trusted = @('S-1-5-18','S-1-5-32-544')
+    $writeMask = 0xD0156
+    if ($Acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne 'S-1-5-32-544' -or
+        $Acl.AreAccessRulesProtected -or -not $Acl.AreAccessRulesCanonical) { throw 'user_runner_mobile_acl_repair_precondition' }
+    $raw = [Security.AccessControl.RawSecurityDescriptor]::new($Acl.GetSecurityDescriptorBinaryForm(),0)
+    if ($null -eq $raw.DiscretionaryAcl) { throw 'user_runner_mobile_acl_repair_precondition' }
+    $count = 0
+    for ($i=0; $i -lt $raw.DiscretionaryAcl.Count; $i++) {
+        $ace = $raw.DiscretionaryAcl[$i]
+        # Preserve other simple allow ACEs verbatim except conversion to
+        # explicit rules; refuse complex or deny ACLs rather than reorder.
+        if ($ace -isnot [Security.AccessControl.CommonAce] -or $ace.IsCallback -or
+            $ace.AceQualifier -ne [Security.AccessControl.AceQualifier]::AccessAllowed) { throw 'user_runner_mobile_acl_repair_complex' }
+        $sid = $ace.SecurityIdentifier.Value
+        $mask = $ace.AccessMask -band $writeMask
+        if ($sid -cnotin $trusted -and $mask -ne 0) {
+            if ($sid -cne 'S-1-5-32-545' -or $mask -ne 278 -or
+                [int]$ace.AceFlags -ne 18) { throw 'user_runner_mobile_acl_repair_precondition' }
+            $count++
+            # Only the four write bits actually observed on ALEX.
+            $ace.AccessMask = $ace.AccessMask -band (-bnot 278)
+        }
+        $ace.AceFlags = [Security.AccessControl.AceFlags]([int]$ace.AceFlags -band (-bnot 16))
+        if ($ace.AccessMask -eq 0) {
+            $raw.DiscretionaryAcl.RemoveAce($i)
+            $i--
+        }
+    }
+    if ($count -ne 1) { throw 'user_runner_mobile_acl_repair_precondition' }
+    $raw.SetFlags($raw.ControlFlags -bor [Security.AccessControl.ControlFlags]::DiscretionaryAclProtected)
+    $bytes = New-Object byte[] $raw.BinaryLength
+    $raw.GetBinaryForm($bytes,0)
+    $Acl.SetSecurityDescriptorBinaryForm($bytes,[Security.AccessControl.AccessControlSections]::Access)
+    if (-not $Acl.AreAccessRulesProtected -or -not $Acl.AreAccessRulesCanonical) { throw 'user_runner_mobile_acl_repair_noncanonical' }
+    foreach ($ace in $Acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+        if ($ace.AccessControlType -eq 'Allow' -and (([long]$ace.FileSystemRights -band $writeMask) -ne 0) -and
+            $ace.IdentityReference.Value -cnotin $trusted) { throw 'user_runner_mobile_acl_repair_precondition' }
+    }
+}
+function Save-KTKMobileParentAclBackup([string]$Before,[string]$After) {
+    $updater = Join-Path $env:ProgramData 'KTK\Updater'
+    $item = Get-Item -LiteralPath $updater -Force -ErrorAction Stop
+    $acl = Get-Acl -LiteralPath $updater -ErrorAction Stop
+    if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
+        -not $acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cnotin @('S-1-5-18','S-1-5-32-544')) { throw 'user_runner_mobile_acl_backup_untrusted' }
+    foreach ($ace in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+        if ($ace.AccessControlType -eq 'Allow' -and (([long]$ace.FileSystemRights -band 0xD0156) -ne 0) -and
+            $ace.IdentityReference.Value -cnotin @('S-1-5-18','S-1-5-32-544')) { throw 'user_runner_mobile_acl_backup_untrusted' }
+        # Backup contains ACL identifiers; keep it only in the SYSTEM/admin store.
+        if ($ace.AccessControlType -eq 'Allow' -and $ace.IdentityReference.Value -cnotin @('S-1-5-18','S-1-5-32-544')) { throw 'user_runner_mobile_acl_backup_untrusted' }
+    }
+    $backup = Join-Path $updater 'mobile-parent-acl-069.backup.json'
+    $body = [ordered]@{schema=1;before=$Before;after=$After} | ConvertTo-Json -Compress
+    if ([Text.Encoding]::UTF8.GetByteCount($body) -gt 16384) { throw 'user_runner_mobile_acl_backup_untrusted' }
+    if (Test-Path -LiteralPath $backup) {
+        $existing = Get-Item -LiteralPath $backup -Force -ErrorAction Stop
+        if ($existing.PSIsContainer -or $existing.Length -gt 16384 -or ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
+            [IO.File]::ReadAllText($backup) -cne $body) { throw 'user_runner_mobile_acl_backup_exists' }
+        return
+    }
+    $stream = [IO.File]::Open($backup,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try {
+        $bytes = [Text.Encoding]::UTF8.GetBytes($body)
+        $stream.Write($bytes,0,$bytes.Length)
+        $stream.Flush($true)
+    } finally { $stream.Dispose() }
+    if ([IO.File]::ReadAllText($backup) -cne $body) { throw 'user_runner_mobile_acl_backup_unverified' }
+}
+
 # Source-only .66 migration: grant only metadata access on the two fixed
 # ancestors to the enrolled SID. This does not grant directory enumeration,
 # file read-data, write, ACL modification, or inherited child access.
@@ -43,6 +136,19 @@ function Grant-KTKMobileAncestorMetadata([string]$OwnerSid) {
         if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'user_runner_mobile_acl_path_untrusted' }
         $acl = Get-Acl -LiteralPath $directory -ErrorAction Stop
         if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cnotin $trusted) { throw 'user_runner_mobile_acl_owner_untrusted' }
+        $before = $acl.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access)
+        $childSnapshot = $null
+        $repair = $false
+        if ($Version -ceq '0.18.69' -and $directory -ceq $ktk) {
+            $conflict = @($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) | Where-Object {
+                $_.AccessControlType -eq 'Allow' -and (([long]$_.FileSystemRights -band $writeMask) -ne 0) -and $_.IdentityReference.Value -cnotin $trusted
+            })
+            if ($conflict.Count -gt 0) {
+                $childSnapshot = Get-KTKMobileChildAclSnapshot
+                Get-KTKMobileParentAclRepair $acl
+                $repair = $true
+            }
+        }
         $covered = [long]0
         foreach ($ace in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
             if ($ace.AccessControlType -eq 'Allow' -and (([long]$ace.FileSystemRights -band $writeMask) -ne 0) -and
@@ -52,21 +158,28 @@ function Grant-KTKMobileAncestorMetadata([string]$OwnerSid) {
                 $covered = $covered -bor [long]$ace.FileSystemRights
             }
         }
-        if (($covered -band [long]$rights) -eq [long]$rights) { continue }
-        $before = $acl.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access)
-        $acl.AddAccessRule($rule)
+        if (-not $repair -and ($covered -band [long]$rights) -eq [long]$rights) { continue }
+        if (($covered -band [long]$rights) -ne [long]$rights) { $acl.AddAccessRule($rule) }
         $after = $acl.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access)
-        $pending += @{path=$directory;before=$before;after=$after;acl=$acl}
+        $pending += @{path=$directory;before=$before;after=$after;acl=$acl;repair=$repair;children=$childSnapshot}
     }
     $applied = @()
     try {
         foreach ($item in $pending) {
             $current = Get-Acl -LiteralPath $item.path -ErrorAction Stop
             if ($current.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access) -cne $item.before) { throw 'user_runner_mobile_acl_concurrent_change' }
+            if ($item.repair) {
+                Assert-KTKMobileChildAclSnapshot $item.children
+                Save-KTKMobileParentAclBackup $item.before $item.after
+                $current = Get-Acl -LiteralPath $item.path -ErrorAction Stop
+                if ($current.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access) -cne $item.before) { throw 'user_runner_mobile_acl_concurrent_change' }
+                Assert-KTKMobileChildAclSnapshot $item.children
+            }
             Set-Acl -LiteralPath $item.path -AclObject $item.acl -ErrorAction Stop
             $applied += $item
             $observed = Get-Acl -LiteralPath $item.path -ErrorAction Stop
             if ($observed.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access) -cne $item.after) { throw 'user_runner_mobile_acl_verify_failed' }
+            if ($item.repair) { Assert-KTKMobileChildAclSnapshot $item.children }
         }
     } catch {
         Restore-KTKMobileAncestorMetadata $applied
@@ -80,8 +193,12 @@ function Restore-KTKMobileAncestorMetadata($Changes) {
         $item = $Changes[$i]
         $acl = Get-Acl -LiteralPath $item.path -ErrorAction Stop
         if ($acl.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access) -cne $item.after) { throw 'user_runner_mobile_acl_rollback_required' }
+        if ($item.repair) { Assert-KTKMobileChildAclSnapshot $item.children }
         $acl.SetSecurityDescriptorSddlForm($item.before,[Security.AccessControl.AccessControlSections]::Access)
         Set-Acl -LiteralPath $item.path -AclObject $acl -ErrorAction Stop
+        $restored = Get-Acl -LiteralPath $item.path -ErrorAction Stop
+        if ($restored.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access) -cne $item.before) { throw 'user_runner_mobile_acl_rollback_required' }
+        if ($item.repair) { Assert-KTKMobileChildAclSnapshot $item.children }
     }
 }
 
