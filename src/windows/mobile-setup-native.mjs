@@ -100,6 +100,18 @@ try {
   $job=Read-FixedJson $public 'mobile-setup-job.json' 2048 $true
   $report=Read-FixedJson $reportDir 'mobile-setup-result.json' 4096 $false
   $out=[ordered]@{ task_trusted=$true; task_state=[string]$t.State; job=$job; report=$report }
+  # Read only bounded scheduler execution metadata for this already verified task.
+  # A missing scheduler result does not invalidate otherwise trusted job evidence.
+  try {
+    $info=Get-ScheduledTaskInfo -TaskName 'KTKQwenMobileSetup' -TaskPath '\' -ErrorAction Stop
+    $last=[long]$info.LastTaskResult
+    if ($last -lt 0 -and $last -ge -2147483648) { $last+=4294967296 }
+    $lastRun=[datetime]$info.LastRunTime
+    if ($last -ge 0 -and $last -le 4294967295 -and $lastRun.Year -ge 2000) {
+      $out.task_last_result=$last
+      $out.task_last_run_utc=$lastRun.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ',[Globalization.CultureInfo]::InvariantCulture)
+    }
+  } catch {}
   $json=$out | ConvertTo-Json -Depth 5 -Compress
   [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json))
 } catch {
@@ -121,7 +133,10 @@ export async function inspectKtkMobileSetupTask({ platform = process.platform, i
     const raw = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     if (raw?.task_trusted !== true) return null;
     // The controller projects all fields before returning any public result.
-    return { task_trusted: true, task_state: raw.task_state, job: raw.job, report: raw.report };
+    return { task_trusted: true, task_state: raw.task_state, job: raw.job, report: raw.report,
+      ...(Number.isSafeInteger(raw.task_last_result) && raw.task_last_result >= 0 && raw.task_last_result <= 0xffffffff &&
+        typeof raw.task_last_run_utc === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(raw.task_last_run_utc) &&
+        Number.isFinite(Date.parse(raw.task_last_run_utc)) ? { task_last_result: raw.task_last_result, task_last_run_utc: raw.task_last_run_utc } : {}) };
   } catch { return null; }
 }
 
