@@ -269,12 +269,12 @@ test("PowerShell privileged update uses SYSTEM gate and packaged maintenance, ne
   assert.match(unified, /Sync-KTKUserRunner\.ps1/);
   assert.match(unified, /\$updaterUpgradeOnly = \$Version -in @\('0\.18\.34','0\.18\.35','0\.18\.36','0\.18\.38','0\.18\.39','0\.18\.40','0\.18\.42','0\.18\.46','0\.18\.48'\)/);
   assert.match(unified, /\$diagnosticOnly = \$Version -ceq '0\.18\.37'/);
-  assert.match(unified, /\$userRunnerOnly = \$Version -in @\('0\.18\.41','0\.18\.43','0\.18\.44','0\.18\.45','0\.18\.47','0\.18\.49','0\.18\.50','0\.18\.51','0\.18\.52','0\.18\.53','0\.18\.54','0\.18\.55','0\.18\.56','0\.18\.57','0\.18\.58','0\.18\.59','0\.18\.60','0\.18\.61','0\.18\.62','0\.18\.63','0\.18\.64','0\.18\.65','0\.18\.66','0\.18\.67','0\.18\.68','0\.18\.69'\)/);
+  assert.match(unified, /\$userRunnerOnly = \$Version -in @\('0\.18\.41','0\.18\.43','0\.18\.44','0\.18\.45','0\.18\.47','0\.18\.49','0\.18\.50','0\.18\.51','0\.18\.52','0\.18\.53','0\.18\.54','0\.18\.55','0\.18\.56','0\.18\.57','0\.18\.58','0\.18\.59','0\.18\.60','0\.18\.61','0\.18\.62','0\.18\.63','0\.18\.64','0\.18\.65','0\.18\.66','0\.18\.67','0\.18\.68','0\.18\.69','0\.18\.70'\)/);
   assert.match(unified, /if \(\$updaterUpgradeOnly -or \$diagnosticOnly -or \$userRunnerOnly\) \{ \$doLocalAI = \$false \}/);
   assert.match(unified, /if \(-not \(\$updaterUpgradeOnly -or \$diagnosticOnly\)\) \{ try \{/);
   assert.match(unified, /Upgrade-KTKUpdaterOnce\.ps1'\) -Version \$Version -Schedule/);
   assert.match(unified, /updater-upgrade-registration\.json/);
-  assert.match(unified, /if \(\$Version -in @\('0\.18\.36','0\.18\.38','0\.18\.39','0\.18\.40','0\.18\.42','0\.18\.45','0\.18\.46','0\.18\.47','0\.18\.48','0\.18\.49','0\.18\.50','0\.18\.51','0\.18\.52','0\.18\.53','0\.18\.54','0\.18\.55','0\.18\.56','0\.18\.57','0\.18\.58','0\.18\.59','0\.18\.60','0\.18\.61','0\.18\.62','0\.18\.63','0\.18\.64','0\.18\.65','0\.18\.66','0\.18\.67','0\.18\.68','0\.18\.69'\)\) \{ Write-KTKUpgradeRegistration \$upgradeRegistration \}/);
+  assert.match(unified, /if \(\$Version -in @\('0\.18\.36','0\.18\.38','0\.18\.39','0\.18\.40','0\.18\.42','0\.18\.45','0\.18\.46','0\.18\.47','0\.18\.48','0\.18\.49','0\.18\.50','0\.18\.51','0\.18\.52','0\.18\.53','0\.18\.54','0\.18\.55','0\.18\.56','0\.18\.57','0\.18\.58','0\.18\.59','0\.18\.60','0\.18\.61','0\.18\.62','0\.18\.63','0\.18\.64','0\.18\.65','0\.18\.66','0\.18\.67','0\.18\.68','0\.18\.69','0\.18\.70'\)\) \{ Write-KTKUpgradeRegistration \$upgradeRegistration \}/);
   // Regression: KTK-only service rotation must create the public release and
   // registration receipt while model installation is deliberately disabled.
   assert.match(unified, /}\s*\$public = \$null\s*\$release = \$null[\s\S]*?if \(\$doLocalAI -or \$rotateUpdater\) \{\s*\$public = Join-Path/);
@@ -331,7 +331,7 @@ test("PowerShell privileged update uses SYSTEM gate and packaged maintenance, ne
 test("0.18.41 updates only the approved interactive repair runner, without new model consent", async () => {
   const unified = await readFile(new URL("../../scripts/Apply-KTKUnifiedRelease.ps1", import.meta.url), "utf8");
   const runner = await readFile(new URL("../../scripts/Sync-KTKUserRunner.ps1", import.meta.url), "utf8");
-  assert.match(unified, /\$userRunnerOnly = \$Version -in @\('0\.18\.41','0\.18\.43','0\.18\.44','0\.18\.45','0\.18\.47','0\.18\.49','0\.18\.50','0\.18\.51','0\.18\.52','0\.18\.53','0\.18\.54','0\.18\.55','0\.18\.56','0\.18\.57','0\.18\.58','0\.18\.59','0\.18\.60','0\.18\.61','0\.18\.62','0\.18\.63','0\.18\.64','0\.18\.65','0\.18\.66','0\.18\.67','0\.18\.68','0\.18\.69'\)/);
+  assert.match(unified, /\$userRunnerOnly = \$Version -in @\('0\.18\.41','0\.18\.43','0\.18\.44','0\.18\.45','0\.18\.47','0\.18\.49','0\.18\.50','0\.18\.51','0\.18\.52','0\.18\.53','0\.18\.54','0\.18\.55','0\.18\.56','0\.18\.57','0\.18\.58','0\.18\.59','0\.18\.60','0\.18\.61','0\.18\.62','0\.18\.63','0\.18\.64','0\.18\.65','0\.18\.66','0\.18\.67','0\.18\.68','0\.18\.69','0\.18\.70'\)/);
   assert.ok(unified.indexOf("$userRunnerOnly =") < unified.indexOf("if ($updaterUpgradeOnly -or $diagnosticOnly -or $userRunnerOnly) { $doLocalAI = $false }"));
   assert.match(unified, /if \(-not \(\$updaterUpgradeOnly -or \$diagnosticOnly\)\) \{ try \{\s*\$runnerOutput = @\(& \(Join-Path \$PackagePath 'Sync-KTKUserRunner.ps1'\)/);
   assert.match(unified, /if \(\$doLocalAI\) \{\s*# Verified user payload is retained/);
@@ -356,9 +356,9 @@ test("0.18.42 rotates the resident report reader through the service-only update
 test("0.18.43/44 refresh the original user's fixed runner without requeueing", async () => {
   const unified = await readFile(new URL("../../scripts/Apply-KTKUnifiedRelease.ps1", import.meta.url), "utf8");
   const runner = await readFile(new URL("../../scripts/Sync-KTKUserRunner.ps1", import.meta.url), "utf8");
-  assert.match(unified, /\$userRunnerOnly = \$Version -in @\('0\.18\.41','0\.18\.43','0\.18\.44','0\.18\.45','0\.18\.47','0\.18\.49','0\.18\.50','0\.18\.51','0\.18\.52','0\.18\.53','0\.18\.54','0\.18\.55','0\.18\.56','0\.18\.57','0\.18\.58','0\.18\.59','0\.18\.60','0\.18\.61','0\.18\.62','0\.18\.63','0\.18\.64','0\.18\.65','0\.18\.66','0\.18\.67','0\.18\.68','0\.18\.69'\)/);
+  assert.match(unified, /\$userRunnerOnly = \$Version -in @\('0\.18\.41','0\.18\.43','0\.18\.44','0\.18\.45','0\.18\.47','0\.18\.49','0\.18\.50','0\.18\.51','0\.18\.52','0\.18\.53','0\.18\.54','0\.18\.55','0\.18\.56','0\.18\.57','0\.18\.58','0\.18\.59','0\.18\.60','0\.18\.61','0\.18\.62','0\.18\.63','0\.18\.64','0\.18\.65','0\.18\.66','0\.18\.67','0\.18\.68','0\.18\.69','0\.18\.70'\)/);
   assert.match(unified, /\$userRunnerOnly\) \{ \$doLocalAI = \$false \}/);
-  assert.match(runner, /\$syncOnly = \$Version -in @\('0\.18\.43','0\.18\.44','0\.18\.45','0\.18\.47','0\.18\.49','0\.18\.50','0\.18\.51','0\.18\.52','0\.18\.53','0\.18\.54','0\.18\.55','0\.18\.56','0\.18\.57','0\.18\.58','0\.18\.59','0\.18\.60','0\.18\.61','0\.18\.62','0\.18\.63','0\.18\.64','0\.18\.65','0\.18\.66','0\.18\.67','0\.18\.68','0\.18\.69'\)/);
+  assert.match(runner, /\$syncOnly = \$Version -in @\('0\.18\.43','0\.18\.44','0\.18\.45','0\.18\.47','0\.18\.49','0\.18\.50','0\.18\.51','0\.18\.52','0\.18\.53','0\.18\.54','0\.18\.55','0\.18\.56','0\.18\.57','0\.18\.58','0\.18\.59','0\.18\.60','0\.18\.61','0\.18\.62','0\.18\.63','0\.18\.64','0\.18\.65','0\.18\.66','0\.18\.67','0\.18\.68','0\.18\.69','0\.18\.70'\)/);
   assert.match(runner, /\$syncOnly -and \$task.State -ne 'Ready'/);
   assert.match(runner, /if \(\$syncOnly\) \{ return \}[^]*?schtasks\.exe/);
   for (const file of ["strata-installer.mjs", "sc117-model.mjs", "sc117-inference.mjs"]) {
@@ -429,7 +429,7 @@ test("0.18.66 registers only the verified fixed mobile runner and never requeues
   assert.match(unified, /\$userRunnerOnly = [^\r\n]*'0\.18\.66'/);
   assert.match(unified, /\$acceptanceRelease = [^\r\n]*'0\.18\.66'/);
   assert.match(runner, /\$syncOnly = [^\r\n]*'0\.18\.66'/);
-  assert.match(runner, /\$mobileRelease = \$Version -in @\('0\.18\.66','0\.18\.67','0\.18\.68','0\.18\.69'\)/);
+  assert.match(runner, /\$mobileRelease = \$Version -in @\('0\.18\.66','0\.18\.67','0\.18\.68','0\.18\.69','0\.18\.70'\)/);
   assert.match(runner, /Run-KTKMobileSetup\.mjs/);
   assert.match(runner, /runtime\\mobile-setup-remote\.mjs/);
   assert.match(runner, /runtime\\mobile-setup-native\.mjs/);
@@ -493,4 +493,19 @@ test("0.18.69 repairs only the observed parent Users write mask with protected-c
   assert.match(s,/FileMode\]::CreateNew/);
   assert.match(s,/if \(\$item.repair\) \{ Assert-KTKMobileChildAclSnapshot \$item.children \}/);
   assert.match(s,/user_runner_mobile_acl_rollback_required/);
+});
+
+
+test("mobile setup run returns only bounded structured refusals from authenticated updater", async () => {
+  const keyText = randomBytes(32).toString("base64url");
+  const plan_id = "a".repeat(32);
+  const args = { plan_id, confirmation: "CONFIRM KTK MOBILE SETUP " + plan_id };
+  for (const code of ["mobile_setup_plan_expired_or_mismatch", "mobile_setup_task_start_failed", "mobile_setup_published_job_unverified", "updater_busy"]) {
+    const result = await callLocalUpdater("mobile_setup_run", args, { keyText, fetcher: async () => new Response(JSON.stringify({error:code}), {status:409}) });
+    assert.deepEqual(result, {status:"refused", code, completion_verified:false, starts_model:false, key_sync:"not_checked", listener_identity:"not_checked"});
+  }
+  for (const [status, payload] of [[403,{error:"mobile_setup_busy"}], [409,{error:"private_error"}], [409,{error:"mobile_setup_busy", detail:"private"}]]) {
+    await assert.rejects(callLocalUpdater("mobile_setup_run", args, { keyText, fetcher: async () => new Response(JSON.stringify(payload), {status}) }), /updater_unavailable/);
+  }
+  await assert.rejects(callLocalUpdater("mobile_setup_run", args, { keyText, fetcher: async () => new Response("not json", {status:409}) }), /updater_unavailable/);
 });
