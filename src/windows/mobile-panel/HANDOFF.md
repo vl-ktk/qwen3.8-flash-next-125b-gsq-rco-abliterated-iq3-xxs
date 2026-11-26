@@ -1,3 +1,9 @@
+## Live 0.18.70 — 27.11.2026 (Kyiv)
+
+- Final candidate CI Edge 45901205687 and Windows 45901205745 SUCCESS; PR #151 merged d65b36ed8038b723e3f6816f3869fce972d9d042. GitHub prerelease ktk-update-v0.18.70 observed directly: KTK-Update-0.18.70.zip 58.9 MB, published asset SHA256 d71901d242df35becacbeb6e1b982fbf8ceab9bda55ba8d390473e73f64c26c0. Setup TEST-UNSIGNED. Independent local ZIP hashing not performed.
+- Cloudflare qwen125b-mcp Worker v69 a1531775-e6d8-42c1-a7e9-0e0f45bbe6ec active 100%; previous rollback v68 0c4fcd5d-751b-443b-8218-3c920f368098, deployment bfb90b8f-5da7-4691-bebe-da0dbbc39854. Settings-only catalog addition, 27 total entries, all eight binding names/types present; no secrets rotated or model activity. First PATCH rejected HTTP415, corrected to multipart then verified. 
+- ALEX updater started 22:11:10.779Z on 26 Nov, final updated .70 at 22:11:46.481Z despite connector generic error. admin_status .70 ready. User runner synced 22:11:42.3906141Z; resident updater upgraded .70 at 22:11:51.3422329Z; all three services Running/Automatic, ACL roles protected/no conflicts. Windows rollback .69; version rollback alone does not undo original .69 ACL migration. Last mobile job read before final updater rotation: trusted Ready, pending false, not_reported. No verified pairing key, listener, or mobile inference. Next: fresh pairing_prepare and separate owner confirmation; inspect structured refusal or correlated result. No prior confirmation reuse. 
+
 ## 0.18.70 versioned diagnostic candidate — 26.11.2026
 
 - PR #151 first diagnostic-only CI at fbf9ad0f3a0ab82c719411419db122546289b033: Edge 45899187179 SUCCESS, Windows 45899187103 SUCCESS. The candidate now stages .70 package/version paths, installer, explicit upgrade gates, rotation 070, and bounded ACL diagnostics. Existing .69 exact ACL repair remains restricted to .69; no new rights change intended. Final versioned CI not yet confirmed.
