@@ -61,10 +61,11 @@ test("fixed PowerShell only checks or provisions a key or requests a limited lis
   for (const [action, marker] of [["inspect_key", "KTK_MOBILE_KEY_ABSENT"], ["provision_key", "KTK_MOBILE_KEY_VERIFIED"],
     ["start_listener", "KTK_MOBILE_LISTENER_START_REQUESTED"]]) {
     assert.equal(await runFixedMobileSetupAction(action, { invokeCommand: async (_exe, args, options) => {
+      assert.deepEqual(args.slice(2, 4), ["-ExecutionPolicy", "RemoteSigned"]);
       assert.equal(options.shell, false);
       const script = Buffer.from(args.at(-1), "base64").toString("utf16le");
       assert.match(script, /Verify-KTKPackage\.ps1/);
-      assert.match(script, /release-0\.18\.71/);
+      assert.match(script, /release-0\.18\.72/);
       assert.match(script, /Assert-MobilePackageTree/);
       assert.match(script, /untrusted_package_acl/);
       assert.doesNotMatch(script, /Set-Acl|icacls|ProgramFiles/);

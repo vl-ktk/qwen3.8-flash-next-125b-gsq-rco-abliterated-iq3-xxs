@@ -513,7 +513,7 @@ export async function inspectKtkAcceptanceTask({ invokeCommand = invoke } = {}) 
       $item=Get-Item -LiteralPath $file -Force -ErrorAction Stop;
       if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $item.Length -gt 16384 -or $item.Length -lt 1) { throw 'acceptance_report_untrusted' };
       $inspectStage='report_parse';
-      $out.report=Get-Content -LiteralPath $file -Raw|ConvertFrom-Json;
+      $out.report=Get-Content -LiteralPath $file -Raw -Encoding UTF8|ConvertFrom-Json;
       $inspectStage='job_receipt';
       $job=Get-Content -LiteralPath (Join-Path $env:ProgramData 'KTK\\Updater\\public\\cuda-acceptance-job.json') -Raw|ConvertFrom-Json;
       $out.job_action=[string]$job.action;

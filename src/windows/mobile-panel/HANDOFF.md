@@ -1,3 +1,10 @@
+## ALEX 0.18.71 и кандидат 0.18.72 — 01.12.2026
+
+- ALEX доступен, MCP запущен, установлена 0.18.71. Последний `inspect_key` `82f908c040fc22a81187676537f759f0` завершился кодом Task Scheduler 28, в окне попытки, без квитанции. Задача Ready, loopback 18767 не слушает. Ключ, синхронизация и доступ Safari пока не подтверждены.
+- Историческая CUDA-приёмка 23.11 проверила SHA-256 всех шести файлов и две генерации на RTX 3090 Ti с выгрузкой. Ошибка кодировки видна при чтении отчёта. Свежий `local_ai_job_invalid_or_expired` не подтверждает потерю модели.
+- PR #153: фиксированные стадии 40–47 локализуют неуспешный запуск без вывода PowerShell. Изолированный процесс использует RemoteSigned, сохраняя проверки ACL и хэшей; политика машины не меняется. Корректный, но просроченный запрос подготовки пропускается без изменения отчёта, скачивания и запуска. Windows PowerShell 5.1 читает UTF-8 отчёт CUDA явно. Production пока на .71.
+- После CI и согласованной выкладки .72 сначала перепроверить статус и получить отдельное одноразовое согласие на `inspect_key`. Для результата 40–47 проверять конкретную стадию; для отсутствующего ключа продолжить `pairing_prepare` и импорт запечатанного ключа согласно существующему плану. Затем отдельно запустить listener, проверить Access, реальную генерацию, stop и выгрузку в Safari iPhone. Windows rollback .71, MCP Worker откат на версию, активную непосредственно перед .72.
+
 ## Live 0.18.71 — 28.11.2026
 
 - ALEX tunnel restored 13:23:21Z, healthy four connections. Release ktk-update-v0.18.71 at 92fe60f2670e2cf8eca4aaf6361d190a86051283, final PR CI passed and publish run 45907158908 all three jobs succeeded. Published ZIP SHA256 fe3cdb32519a26aa45ab7754b0de3bcad4f0d804a3bd1e9a1420b5514d7a8032; unsigned candidate, no independent local hash calculated. Catalog only update: active Worker 8632899e-e0e0-45f7-aa5b-54f12e6e0c0c deployment 305c65d3-e931-4c25-901c-83572841e6db, all eight bindings retained and 28 catalog entries. Rollback Worker a1531775-e6d8-42c1-a7e9-0e0f45bbe6ec deployment 8a813b59-aaeb-42ea-af12-7a4e07a855c3.

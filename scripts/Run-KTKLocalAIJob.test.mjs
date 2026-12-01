@@ -28,7 +28,8 @@ test("user job refuses expired, altered and missing approval without install", a
   await assert.rejects(bad.run(), /invalid_or_expired/);
   assert.equal(bad.calls.length, 0);
   const old = stub({ data: { ...job, expires_at: 1499 } });
-  await assert.rejects(old.run(), /invalid_or_expired/);
+  assert.deepEqual(await old.run(), { status: "expired_approval_skipped", model_started: false });
+  assert.deepEqual(old.writes, []);
   assert.equal(old.calls.length, 0);
   const ready = await missing.run();
   assert.equal(ready.status, "files_prepared_no_inference");
