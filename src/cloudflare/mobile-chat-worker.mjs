@@ -19,8 +19,9 @@ async function fetchTrustedKeys(domain, kid, fetchKeys) {
   if (old && old.expires > now && (old.keys.some(x => x.kid === kid) || now - old.fetched < 10000)) {
     return old.keys;
   }
+  // Workers supports manual redirects. The status check below rejects all 3xx.
   const response = await fetchKeys(domain + "/cdn-cgi/access/certs", {
-    redirect: "error", cache: "no-store", signal: AbortSignal.timeout(6000)
+    redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(6000)
   });
   if (!response.ok) return null;
   const keys = (await response.json())?.keys;
