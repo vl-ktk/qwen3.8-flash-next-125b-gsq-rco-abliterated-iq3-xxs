@@ -61,10 +61,11 @@ test("fixed PowerShell only checks or provisions a key or requests a limited lis
   for (const [action, marker] of [["inspect_key", "KTK_MOBILE_KEY_ABSENT"], ["provision_key", "KTK_MOBILE_KEY_VERIFIED"],
     ["start_listener", "KTK_MOBILE_LISTENER_START_REQUESTED"]]) {
     assert.equal(await runFixedMobileSetupAction(action, { invokeCommand: async (_exe, args, options) => {
+      assert.deepEqual(args.slice(2, 4), ["-ExecutionPolicy", "RemoteSigned"]);
       assert.equal(options.shell, false);
       const script = Buffer.from(args.at(-1), "base64").toString("utf16le");
       assert.match(script, /Verify-KTKPackage\.ps1/);
-      assert.match(script, /release-0\.18\.71/);
+      assert.match(script, /release-0\.18\.72/);
       assert.match(script, /Assert-MobilePackageTree/);
       assert.match(script, /untrusted_package_acl/);
       assert.doesNotMatch(script, /Set-Acl|icacls|ProgramFiles/);
@@ -125,4 +126,27 @@ test("pairing runner exposes only public parameters and accepts bounded cipherte
     [{report:async()=>{throw Error("private");}},30],
   ]) {const f=fixture(override);await assert.rejects(runMobileSetupJob(f.options), e=>classifyMobileSetupExit(e)===code);}
   assert.equal(classifyMobileSetupExit(Error("private")),1);
+});
+
+
+test("fixed PowerShell setup preserves only bounded stage exit codes", async () => {
+  for (const code of [40,41,42,43,44,45,46,47]) {
+    const invokeCommand=async()=>{throw Object.assign(Error("PRIVATE PATH OR KEY"),{code,stderr:"PRIVATE"});};
+    await assert.rejects(runFixedMobileSetupAction("inspect_key",{invokeCommand}), e=>classifyMobileSetupExit(e)===code && !String(e).includes("PRIVATE"));
+  }
+  for (const code of [1,48,"40","ETIMEDOUT",null]) {
+    const invokeCommand=async()=>{throw Object.assign(Error("PRIVATE"),{code});};
+    await assert.rejects(runFixedMobileSetupAction("inspect_key",{invokeCommand}), e=>classifyMobileSetupExit(e)===28 && !String(e).includes("PRIVATE"));
+  }
+  await assert.rejects(readProtectedMobileSetupJob({invokeCommand:async()=>{throw Object.assign(Error("PRIVATE"),{code:40});}}),e=>classifyMobileSetupExit(e)===28);
+});
+test("fixed action marks each protected PowerShell boundary and catches without forwarding exception content", async()=>{
+  const invokeCommand=async(_exe,args)=>{
+    const script=Buffer.from(args.at(-1),"base64").toString("utf16le");
+    for(const code of [40,41,42,43,44,45]) assert.match(script,new RegExp("\\$ktkMobileStage\\s*=\\s*"+code+"\\b"));
+    assert.match(script,/catch\s*\{\s*exit\s+\$ktkMobileStage\s*\}/);
+    assert.doesNotMatch(script,/Set-Acl|icacls|ExecutionPolicy|Write-Error/);
+    return {stdout:"KTK_MOBILE_KEY_ABSENT"};
+  };
+  assert.equal(await runFixedMobileSetupAction("inspect_key",{invokeCommand}),"KTK_MOBILE_KEY_ABSENT");
 });

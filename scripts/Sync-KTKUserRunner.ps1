@@ -7,13 +7,13 @@ param([Parameter(Mandatory=$true)][string]$PackagePath,
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if ($Version -cnotmatch '^0\.18\.[1-9][0-9]{0,3}$') { throw 'user_runner_version_invalid' }
-$syncOnly = $Version -in @('0.18.43','0.18.44','0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67','0.18.68','0.18.69','0.18.70','0.18.71')
+$syncOnly = $Version -in @('0.18.43','0.18.44','0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67','0.18.68','0.18.69','0.18.70','0.18.71','0.18.72')
 $files = @('Run-KTKUserUpdate.mjs','Run-KTKLocalAIJob.mjs','runtime\local-ai-setup.mjs')
 $newFiles = @()
 if ($syncOnly) {
     $files += @('runtime\strata-installer.mjs','runtime\sc117-model.mjs','runtime\sc117-inference.mjs')
 }
-if ($Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67','0.18.68','0.18.69','0.18.70','0.18.71')) {
+if ($Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67','0.18.68','0.18.69','0.18.70','0.18.71','0.18.72')) {
     $newFiles = @('Run-KTKCUDAAcceptance.mjs','Start-KTKLocalChat.mjs','Start-KTKLocalChat.cmd',
         'runtime\sc117-lifecycle.mjs','runtime\local-chat.mjs','runtime\local-chat-ui.mjs','runtime\sc117-acceptance.mjs',
         'runtime\local-ai-acceptance-remote.mjs')
@@ -220,7 +220,7 @@ function Restore-KTKMobileAncestorMetadata($Changes) {
     }
 }
 
-$mobileRelease = $Version -in @('0.18.66','0.18.67','0.18.68','0.18.69','0.18.70','0.18.71')
+$mobileRelease = $Version -in @('0.18.66','0.18.67','0.18.68','0.18.69','0.18.70','0.18.71','0.18.72')
 if ($mobileRelease) {
     # Both new dependencies are also required by the revised remote-update
     # imports used by the existing original-user runtime.
@@ -275,7 +275,7 @@ if ($ownerFile.PSIsContainer -or ($ownerFile.Attributes -band [IO.FileAttributes
     $ownerFile.Length -lt 1 -or $ownerFile.Length -gt 4096) { throw 'user_runner_owner_untrusted' }
 $owner = Get-Content -LiteralPath $ownerFile.FullName -Raw | ConvertFrom-Json
 if ($owner.schema -ne 1 -or [string]$owner.sid -cne $sid) { throw 'user_runner_owner_untrusted' }
-if ($Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67','0.18.68','0.18.69','0.18.70','0.18.71')) {
+if ($Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67','0.18.68','0.18.69','0.18.70','0.18.71','0.18.72')) {
     # A running local panel may own the model. Do not modify its user runtime.
     $tcp = [Net.Sockets.TcpClient]::new()
     $panelListening = $false
@@ -329,7 +329,7 @@ try {
         $changes += $item
         if ((Get-FileHash -LiteralPath $item.target -Algorithm SHA256).Hash -cne $item.sha256) { throw 'user_runner_written_checksum' }
     }
-    if ($Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67','0.18.68','0.18.69','0.18.70','0.18.71')) {
+    if ($Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67','0.18.68','0.18.69','0.18.70','0.18.71','0.18.72')) {
         $failureStage = 'cuda_registration'
         & (Join-Path $PackagePath 'Register-KTKCUDAAcceptance.ps1') -UserRoot $root -OwnerSid $sid | Out-Null
     }

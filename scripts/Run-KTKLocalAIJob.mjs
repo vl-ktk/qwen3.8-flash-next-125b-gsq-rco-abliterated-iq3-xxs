@@ -15,8 +15,8 @@ function validateLocalAiJob(job, now) {
       job.schema !== 1 || !["prepare", "repair"].includes(job.action) ||
       !/^[a-f0-9]{32}$/.test(job.attempt) ||
       !Number.isSafeInteger(job.created_at) || !Number.isSafeInteger(job.expires_at) ||
-      job.created_at > now || job.expires_at <= now || job.expires_at - job.created_at > 86400000) fail("local_ai_job_invalid_or_expired");
-  return job;
+      job.created_at > now || job.expires_at <= job.created_at || job.expires_at - job.created_at > 86400000) fail("local_ai_job_invalid_or_expired");
+  return job.expires_at <= now ? null : job;
 }
 
 export async function exclusiveUserLock() {
@@ -41,6 +41,7 @@ export async function runLocalAiUserJob({ platform = process.platform, arch = pr
   catch (error) { if (error?.code === "ENOENT") return { status: "no_approved_local_ai_job" }; fail("local_ai_job_unavailable"); }
   let job;
   try { job = validateLocalAiJob(JSON.parse(raw), now()); } catch { fail("local_ai_job_invalid_or_expired"); }
+  if (!job) return { status: "expired_approval_skipped", model_started: false };
   const dir = path.win32.join(localAppData, "KTK", "LocalAI");
   for (const part of [path.win32.join(localAppData, "KTK"), dir]) {
     const meta = await inspect(part).catch(error => error?.code === "ENOENT" ? null : fail("local_ai_directory_unavailable"));
@@ -60,6 +61,7 @@ export async function runLocalAiUserJob({ platform = process.platform, arch = pr
       source: "KTK_user_local_ai_job", attempt: job.attempt, ...value }) + "\n", { mode: 0o600 });
   };
   try {
+    if (!validateLocalAiJob(job, now())) return { status: "expired_approval_skipped", model_started: false };
     const checkHardware = preflight ?? (async () => {
       const setup = await import("./runtime/local-ai-setup.mjs");
       const evidence = await setup.queryLocalAiPreflight();

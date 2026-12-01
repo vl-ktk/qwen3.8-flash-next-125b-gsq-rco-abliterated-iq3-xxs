@@ -105,7 +105,10 @@ test("acceptance reader decodes strictly canonical UTF-8 reports without leaking
       { cycle: 2, response: "Париж", runtime_state: "stopped" }] };
   const data = JSON.stringify({ ...ready, report });
   const encoded = Buffer.from(data, "utf8").toString("base64");
-  const result = await inspectKtkAcceptanceTask({ invokeCommand: async () => ({ stdout: encoded + "\n" }) });
+  const result = await inspectKtkAcceptanceTask({ invokeCommand: async (_exe, args) => {
+    assert.match(args.at(-1), /Get-Content -LiteralPath \$file -Raw -Encoding UTF8/);
+    return { stdout: encoded + "\n" };
+  } });
   assert.equal(result.status, "passed");
   assert.equal(result.manual_cycles[1].response, "Париж");
   for (const text of ["PRIVATE_TEXT\n" + encoded, encoded.slice(0, -2) + "##"]) {

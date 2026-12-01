@@ -29,6 +29,14 @@ export const MOBILE_SETUP_EXIT_CODES = Object.freeze({
   mobile_setup_action_denied: 31,
   mobile_setup_pairing_invalid: 32,
   mobile_setup_unlock_failed: 33,
+  mobile_setup_ancestor_acl_failed: 40,
+  mobile_setup_package_acl_failed: 41,
+  mobile_setup_manifest_failed: 42,
+  mobile_setup_package_verify_failed: 43,
+  mobile_setup_key_verify_failed: 44,
+  mobile_setup_key_state_invalid: 45,
+  mobile_setup_action_failed: 46,
+  mobile_setup_existing_key_refused: 47,
 });
 export function classifyMobileSetupExit(error) {
   return Object.hasOwn(MOBILE_SETUP_EXIT_CODES, error?.code) ? MOBILE_SETUP_EXIT_CODES[error.code] : 1;
@@ -58,16 +66,23 @@ export function validateMobileSetupJob(job, now = Date.now()) {
   return job;
 }
 const psPath = () => path.win32.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-async function runPs(script, invokeCommand, timeout, pairing = null) {
+async function runPs(script, invokeCommand, timeout, pairing = null, fixedAction = false) {
+  let result;
   try {
-    const result = await invokeCommand(psPath(), ["-NoProfile", "-NonInteractive", "-EncodedCommand",
+    result = await invokeCommand(psPath(), ["-NoProfile", "-NonInteractive",
+      ...(fixedAction ? ["-ExecutionPolicy", "RemoteSigned"] : []), "-EncodedCommand",
       Buffer.from(script, "utf16le").toString("base64")], {
       shell: false, windowsHide: true, timeout, maxBuffer: 8192,
       env: { ...process.env, KTK_MOBILE_PAIRING_ENVELOPE: pairing ? JSON.stringify(pairing) : "" },
     });
-    if (typeof result.stdout !== "string") fail("mobile_setup_response_invalid");
-    return result.stdout.replace(/^\uFEFF/, "").trim();
-  } catch { fail("mobile_setup_fixed_script_failed"); }
+  } catch (error) {
+    if (fixedAction && Number.isInteger(error?.code) && error.code >= 40 && error.code <= 47) {
+      fail(Object.keys(MOBILE_SETUP_EXIT_CODES).find(name => MOBILE_SETUP_EXIT_CODES[name] === error.code));
+    }
+    fail("mobile_setup_fixed_script_failed");
+  }
+  if (typeof result.stdout !== "string") fail("mobile_setup_response_invalid");
+  return result.stdout.replace(/^\uFEFF/, "").trim();
 }
 // The request is not trusted merely because its name is correct. Validate
 // protected updater ownership and reject write permission for any other SID.
@@ -105,7 +120,7 @@ export async function readProtectedMobileSetupJob({ invokeCommand = invoke } = {
 }
 const VERIFY_PACKAGE = `$ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
-$root=Join-Path $env:ProgramData 'KTK\\Updater\\public\\release-0.18.71'
+$root=Join-Path $env:ProgramData 'KTK\\Updater\\public\\release-0.18.72'
 $trusted=@('S-1-5-18','S-1-5-32-544')
 $writeMask=[long]([Security.AccessControl.FileSystemRights]::Write -bor [Security.AccessControl.FileSystemRights]::Delete -bor [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor [Security.AccessControl.FileSystemRights]::ChangePermissions -bor [Security.AccessControl.FileSystemRights]::TakeOwnership)
 function Assert-MobilePackageItem([string]$p) {
@@ -124,19 +139,26 @@ function Assert-MobilePackageTree([string]$p) {
         if ($child.PSIsContainer) { Assert-MobilePackageTree $child.FullName }
     }
 }
+$ktkMobileStage=40
 foreach ($p in @((Join-Path $env:ProgramData 'KTK'),(Join-Path $env:ProgramData 'KTK\\Updater'),(Split-Path $root -Parent))) {
     Assert-MobilePackageItem $p
 }
+$ktkMobileStage=41
 Assert-MobilePackageTree $root
+$ktkMobileStage=42
 $manifest=Get-Content -LiteralPath (Join-Path $root 'MANIFEST.json') -Raw | ConvertFrom-Json
-if ($manifest.schema -ne 1 -or $manifest.package_version -cne '0.18.71' -or $manifest.target -cne 'windows-x64') { throw 'mobile_package_version_invalid' }
+if ($manifest.schema -ne 1 -or $manifest.package_version -cne '0.18.72' -or $manifest.target -cne 'windows-x64') { throw 'mobile_package_version_invalid' }
+$ktkMobileStage=43
 & (Join-Path $root 'Verify-KTKPackage.ps1') | Out-Null
+$ktkMobileStage=44
 $key= & (Join-Path $root 'Provision-KTKMobileKey.ps1') -CheckOnly
+$ktkMobileStage=45
 if ($key -cne 'KTK_MOBILE_KEY_ABSENT' -and $key -cne 'KTK_MOBILE_KEY_VERIFIED') { throw 'key_unverified' }
 `;
 const FIXED = Object.freeze({
   inspect_key: VERIFY_PACKAGE + "\nWrite-Output $key",
   provision_key: VERIFY_PACKAGE + `
+$ktkMobileStage=46
 if ($key -ceq 'KTK_MOBILE_KEY_ABSENT') {
   & (Join-Path $root 'Provision-KTKMobileKey.ps1') -Create | Out-Null
   $key= & (Join-Path $root 'Provision-KTKMobileKey.ps1') -CheckOnly
@@ -145,16 +167,21 @@ if ($key -cne 'KTK_MOBILE_KEY_VERIFIED') { throw 'key_unverified' }
 Write-Output 'KTK_MOBILE_KEY_VERIFIED'
 `,
   pairing_prepare: VERIFY_PACKAGE + `
+$ktkMobileStage=47
 if ($key -cne 'KTK_MOBILE_KEY_ABSENT') { throw 'mobile_pairing_existing_key_not_overwritten' }
+$ktkMobileStage=46
 & (Join-Path $root 'Sync-KTKMobileKey.ps1') -PreparePairing
 `,
   pairing_import: VERIFY_PACKAGE + `
+$ktkMobileStage=47
 if ($key -cne 'KTK_MOBILE_KEY_ABSENT') { throw 'mobile_pairing_existing_key_not_overwritten' }
+$ktkMobileStage=46
 $pair = $env:KTK_MOBILE_PAIRING_ENVELOPE | ConvertFrom-Json
 & (Join-Path $root 'Sync-KTKMobileKey.ps1') -ImportPairing -PairingId $pair.pairing_id -Ciphertext $pair.ciphertext
 `,
   start_listener: VERIFY_PACKAGE + `
 if ($key -cne 'KTK_MOBILE_KEY_VERIFIED') { throw 'key_unverified' }
+$ktkMobileStage=46
 & (Join-Path $root 'Configure-KTKMobileStartup.ps1') -CheckOnly | Out-Null
 & (Join-Path $root 'Configure-KTKMobileStartup.ps1') -Register -Start | Out-Null
 Write-Output 'KTK_MOBILE_LISTENER_START_REQUESTED'
@@ -163,7 +190,8 @@ Write-Output 'KTK_MOBILE_LISTENER_START_REQUESTED'
 export async function runFixedMobileSetupAction(action, { invokeCommand = invoke, pairing = null } = {}) {
   if (!Object.hasOwn(FIXED, action)) fail("mobile_setup_action_denied");
   if (action === "pairing_import" ? !validEnvelope(pairing) : pairing !== null) fail("mobile_setup_pairing_invalid");
-  const marker = await runPs(FIXED[action], invokeCommand, 90000, pairing);
+  const script = "$ktkMobileStage=40\ntry {\n" + FIXED[action] + "\n} catch { exit $ktkMobileStage }";
+  const marker = await runPs(script, invokeCommand, 90000, pairing, true);
   if (action === "pairing_prepare") {
     let pub;
     try { pub = JSON.parse(marker); } catch { fail("mobile_setup_response_invalid"); }
