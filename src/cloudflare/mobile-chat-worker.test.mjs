@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHmac, createHash, generateKeyPairSync, sign } from "node:crypto";
-import { handleMobileRequest } from "./mobile-chat-worker.mjs";
+import worker, { handleMobileRequest } from "./mobile-chat-worker.mjs";
 
 const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const jwk = { ...publicKey.export({ format: "jwk" }), kid: "test-key-1", alg: "RS256" };
@@ -110,4 +110,25 @@ test("Access certificates are cached for repeated authenticated status polls", a
     assert.equal(response.status, 200);
   }
   assert.equal(certFetches, 1, "polling should reuse a fresh issuer-pinned JWKS");
+});
+
+test("Cloudflare fetch entrypoint verifies Access with an ExecutionContext argument", async t => {
+  const { env, request, forwarded } = setup();
+  const issuer = "https://ktk-entrypoint-test.cloudflareaccess.com";
+  env.QWEN_MOBILE_TEAM_DOMAIN = issuer;
+  const fetchCerts = t.mock.method(globalThis, "fetch", async url => {
+    assert.equal(url, issuer + "/cdn-cgi/access/certs");
+    return Response.json({ keys: [jwk] });
+  });
+  const context = { waitUntil() {}, passThroughOnException() {} };
+  const allowed = await worker.fetch(request("/api/status", { assertion: token({ iss: issuer }) }), env, context);
+  assert.equal(allowed.status, 200);
+  assert.equal(fetchCerts.mock.callCount(), 1);
+  assert.equal(forwarded.length, 1);
+
+  const denied = await worker.fetch(request("/api/status", {
+    assertion: token({ iss: issuer, email: "intruder@example.test" }),
+  }), env, context);
+  assert.equal(denied.status, 401);
+  assert.equal(forwarded.length, 1);
 });
