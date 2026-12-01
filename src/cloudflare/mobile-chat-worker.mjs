@@ -161,4 +161,9 @@ export async function handleMobileRequest(request, env, fetchKeys = fetch) {
   }
   return new Response(upstream.body, { status: upstream.status, headers: responseHeaders });
 }
-export default { fetch: handleMobileRequest };
+export default {
+  fetch(request, env) {
+    // Cloudflare passes its ExecutionContext separately from the JWKS fetcher.
+    return handleMobileRequest(request, env);
+  },
+};
