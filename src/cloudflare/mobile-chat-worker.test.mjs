@@ -30,6 +30,7 @@ function setup() {
         forwarded.push({ request, body });
         const headers = request.headers;
         assert.equal(headers.get("authorization"), null);
+        assert.equal(headers.get("cookie"), null);
         assert.equal(headers.get("cf-access-jwt-assertion"), null);
         const digest = createHash("sha256").update(body).digest("base64url");
         const data = ["QWEN-MOBILE-V1", headers.get("x-qwen-mobile-time"),
@@ -130,5 +131,29 @@ test("Cloudflare fetch entrypoint verifies Access with an ExecutionContext argum
     assertion: token({ iss: issuer, email: "intruder@example.test" }),
   }), env, context);
   assert.equal(denied.status, 401);
+  assert.equal(forwarded.length, 1);
+});
+
+test("browser Access cookie receives the same verification without forwarding credentials", async () => {
+  const { env, forwarded } = setup();
+  const valid = token();
+  const request = (cookie, assertion) => new Request("https://qwen-mobile.example/api/status", {
+    headers: { ...(cookie ? { cookie } : {}), ...(assertion ? { "cf-access-jwt-assertion": assertion } : {}) },
+  });
+  assert.equal((await handleMobileRequest(request("theme=dark; CF_Authorization=" + valid), env, keys)).status, 200);
+  for (const [req, reason] of [
+    [request(), "session_token_missing"],
+    [request("CF_Authorization=" + valid + "; CF_Authorization=other"), "session_cookie_ambiguous"],
+    [request("CF_Authorization=" + valid, "invalid-header"), "session_token_invalid"],
+    [request("CF_Authorization=" + token({ email: "intruder@example.test" })), "session_owner_mismatch"],
+    [request("CF_Authorization=" + token({ aud: "wrong-aud" })), "session_audience_mismatch"],
+    [request("CF_Authorization=" + token({ exp: 1 })), "session_time_invalid"],
+    [request("CF_Authorization=" + token({ iss: "https://other.cloudflareaccess.com" })), "session_issuer_mismatch"],
+    [request("CF_Authorization=" + valid.slice(0, -5) + "AAAAA"), "session_signature_invalid"],
+  ]) {
+    const response = await handleMobileRequest(req, env, keys);
+    assert.equal(response.status, 401);
+    assert.deepEqual(await response.json(), { error: "access_denied", reason });
+  }
   assert.equal(forwarded.length, 1);
 });
