@@ -28,7 +28,7 @@ async function fetchTrustedKeys(domain, kid, fetchKeys) {
   jwksCache = { domain, keys, fetched: now, expires: now + JWKS_CACHE_MS };
   return keys;
 }
-const makeResponse = (status, error) => new Response(JSON.stringify({ error }), {
+const makeResponse = (status, error, reason) => new Response(JSON.stringify(reason ? { error, reason } : { error }), {
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store",
     "content-security-policy": CSP, "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" },
 });
@@ -55,37 +55,54 @@ function configured(env) {
     decode(env.QWEN_MOBILE_SHARED_KEY)?.length === 32 &&
     typeof env.QWEN_MOBILE_ORIGIN?.fetch === "function";
 }
+function readAccessAssertion(headers) {
+  const assertion = headers.get("cf-access-jwt-assertion");
+  if (assertion !== null) return { assertion };
+  const cookies = (headers.get("cookie") ?? "").split(";");
+  const candidates = cookies.map(piece => piece.trim()).filter(piece => piece.startsWith("CF_Authorization="));
+  if (candidates.length > 1) return { reason: "session_cookie_ambiguous" };
+  if (!candidates.length) return { reason: "session_token_missing" };
+  return { assertion: candidates[0].slice("CF_Authorization=".length) };
+}
 async function verifyAccess(assertion, env, fetchKeys) {
-  if (typeof assertion !== "string" || assertion.length > 8192) return false;
+  if (typeof assertion !== "string" || assertion.length > 8192) return "session_token_invalid";
   const parts = assertion.split(".");
-  if (parts.length !== 3) return false;
+  if (parts.length !== 3) return "session_token_invalid";
   const headBytes = decode(parts[0]), claimsBytes = decode(parts[1]), signature = decode(parts[2]);
-  if (!headBytes || !claimsBytes || !signature) return false;
+  if (!headBytes || !claimsBytes || !signature) return "session_token_invalid";
   let head, claims;
   try {
     head = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(headBytes));
     claims = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(claimsBytes));
-  } catch { return false; }
-  if (head?.alg !== "RS256" || typeof head.kid !== "string" || !/^[\w-]{1,160}$/.test(head.kid)) return false;
-  const now = Math.floor(Date.now() / 1000);
-  if (claims?.iss !== env.QWEN_MOBILE_TEAM_DOMAIN ||
-      !(claims.aud === env.QWEN_MOBILE_AUD || (Array.isArray(claims.aud) && claims.aud.includes(env.QWEN_MOBILE_AUD))) ||
-      typeof claims.exp !== "number" || claims.exp <= now ||
-      typeof claims.iat !== "number" || claims.iat > now + 60 ||
-      (claims.nbf !== undefined && (typeof claims.nbf !== "number" || claims.nbf > now)) ||
-      typeof claims.email !== "string" ||
-      claims.email.toLowerCase() !== env.QWEN_MOBILE_OWNER_EMAIL.toLowerCase()) return false;
+  } catch { return "session_token_invalid"; }
+  if (head?.alg !== "RS256" || typeof head.kid !== "string" || !/^[\w-]{1,160}$/.test(head.kid)) return "session_token_invalid";
   try {
     // Issuer is fixed by deployment config, never derived from untrusted JWT.
     const keys = await fetchTrustedKeys(env.QWEN_MOBILE_TEAM_DOMAIN, head.kid, fetchKeys);
-    if (!keys) return false;
+    if (!keys) return "access_certificates_unavailable";
     const jwk = keys.find(k => k.kid === head.kid && k.kty === "RSA" && k.alg !== "none");
-    if (!jwk || typeof jwk.n !== "string" || typeof jwk.e !== "string") return false;
+    if (!jwk || typeof jwk.n !== "string" || typeof jwk.e !== "string") return "access_signing_key_unavailable";
     const key = await crypto.subtle.importKey("jwk", {
       kty: "RSA", n: jwk.n, e: jwk.e, ext: true, key_ops: ["verify"], alg: "RS256"
     }, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
-    return await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, signature, encoder.encode(parts[0] + "." + parts[1]));
-  } catch { return false; }
+    if (!await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, signature, encoder.encode(parts[0] + "." + parts[1]))) {
+      return "session_signature_invalid";
+    }
+  } catch { return "access_verification_unavailable"; }
+  if (claims?.iss !== env.QWEN_MOBILE_TEAM_DOMAIN) return "session_issuer_mismatch";
+  if (claims.aud !== env.QWEN_MOBILE_AUD && (!Array.isArray(claims.aud) || !claims.aud.includes(env.QWEN_MOBILE_AUD))) {
+    return "session_audience_mismatch";
+  }
+  const now = Math.floor(Date.now() / 1000);
+  if (typeof claims.exp !== "number" || claims.exp <= now ||
+      typeof claims.iat !== "number" || claims.iat > now + 60 ||
+      (claims.nbf !== undefined && (typeof claims.nbf !== "number" || claims.nbf > now))) {
+    return "session_time_invalid";
+  }
+  if (typeof claims.email !== "string" || claims.email.toLowerCase() !== env.QWEN_MOBILE_OWNER_EMAIL.toLowerCase()) {
+    return "session_owner_mismatch";
+  }
+  return null;
 }
 async function signedHeaders(method, path, body, secret) {
   const time = String(Math.floor(Date.now() / 1000));
@@ -107,9 +124,9 @@ export async function handleMobileRequest(request, env, fetchKeys = fetch) {
   if (!isPost && !isGet) return makeResponse(405, "method_not_allowed");
   if (request.headers.has("origin") && request.headers.get("origin") !== url.origin) return makeResponse(403, "origin_denied");
   if (isPost && request.headers.get("origin") !== url.origin) return makeResponse(403, "origin_denied");
-  if (!await verifyAccess(request.headers.get("cf-access-jwt-assertion"), env, fetchKeys)) {
-    return makeResponse(401, "access_denied");
-  }
+  const session = readAccessAssertion(request.headers);
+  const denial = session.reason ?? await verifyAccess(session.assertion, env, fetchKeys);
+  if (denial) return makeResponse(401, "access_denied", denial);
   let body = "";
   if (isPost) {
     if (["/api/generate", "/api/history", "/api/generation"].includes(url.pathname) && request.headers.get("content-type") !== "application/json") {
