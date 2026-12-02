@@ -166,9 +166,11 @@ export function createSc117StrataEngine({ platform = process.platform, arch = pr
               const get = name => { const i = old.args?.indexOf(name); return i >= 0 ? old.args[i + 1] : undefined; };
               const numeric = { context_tokens: "--max-context", resident_gib: "--resident-budget-gib",
                 vram_reserve_mib: "--vram-reserve-mib", cpu_workers: "--pool-workers", prefill: "--prefill", spec: "--spec" };
-              const oldOptions = { kv: get("--kv"), kv_streaming: get("--kv-streaming") };
+              const legacyKv = get("--kv-streaming");
+              const oldOptions = { kv: get("--kv"), kv_streaming: legacyKv ?? (get("--kv-resident") ? "on" : "off") };
               for (const [key, flag] of Object.entries(numeric)) if (get(flag) !== undefined) oldOptions[key] = Number(get(flag));
-              const known = sc117MobileServeConfig(prepared.modelRoot, memoryBytes, prepared.expertProfile, oldOptions);
+              const known = sc117MobileServeConfig(prepared.modelRoot, memoryBytes, prepared.expertProfile, oldOptions,
+                { legacyKvFlag: legacyKv !== undefined });
               if (JSON.stringify(old) === JSON.stringify(known)) recognizedPrevious = known;
             }
           } catch (error) { if (error.code !== "ENOENT") fail("sc117_runtime_config_modified"); }
@@ -184,7 +186,18 @@ export function createSc117StrataEngine({ platform = process.platform, arch = pr
       let started;
       try { started = await command(context, ["runtime", "start", "--profile", PROFILE, "--die-with-pid", String(process.pid),
         "--wait", "900", "--shutdown-timeout", "30", "--output", "json"], 950000); }
-      catch { fail("sc117_lifecycle_start_unconfirmed_manual_attention_required"); }
+      catch (error) {
+        // Exit 8 is Strata's wait timeout: a host may still be starting.
+        if (Number.isInteger(error.commandExitCode) && error.commandExitCode !== 8) {
+          const after = await command(context, ["runtime", "status", "--profile", PROFILE, "--output", "json"]).catch(() => null);
+          if (after?.state === "stopped") {
+            throw Object.assign(new Error("sc117_lifecycle_start_failed_runtime_stopped"), {
+              code: "sc117_lifecycle_start_failed_runtime_stopped", runtimeNotStarted: true,
+            });
+          }
+        }
+        fail("sc117_lifecycle_start_unconfirmed_manual_attention_required");
+      }
       return { ...identity(started), context };
     },
     async verify(handle) {

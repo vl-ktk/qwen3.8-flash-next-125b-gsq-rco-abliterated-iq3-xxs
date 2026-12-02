@@ -5,15 +5,18 @@ import os from "node:os";
 import path from "node:path";
 import modelLock from "./sc117-model.lock.json" with { type: "json" };
 import { findSc117ReadyRoot, sc117InferencePlan, sc117ResourceBudget,
-  sc117ServeConfig, saveSc117OwnedConfig, strataCommand, testSc117Inference, validateSc117InferenceReady } from "./sc117-inference.mjs";
+  sc117MobileServeConfig, sc117ServeConfig, saveSc117OwnedConfig, strataCommand, testSc117Inference, validateSc117InferenceReady } from "./sc117-inference.mjs";
+import { createSc117ManualLifecycle, createSc117StrataEngine } from "./sc117-lifecycle.mjs";
+import { strataInstallRoot } from "./strata-installer.mjs";
 
 const id1 = "a".repeat(32), id2 = "b".repeat(32);
 const report = (fields = {}) => ({ stdout: JSON.stringify({ schema_version: 1, ok: true, ...fields }) });
 
-async function fixture(t) {
+async function fixture(t, { ownerProfile = false } = {}) {
   const sandbox = await mkdtemp(path.join(os.tmpdir(), "ktk-inference-test-"));
   t.after(() => rm(sandbox, { recursive: true, force: true }));
-  const modelRoot = path.join(sandbox, "model"), strataRoot = path.join(sandbox, "strata");
+  const modelRoot = path.join(sandbox, "model");
+  const strataRoot = ownerProfile ? strataInstallRoot(sandbox) : path.join(sandbox, "strata");
   const make = async (name, data = "fixture") => {
     await mkdir(path.dirname(name), { recursive: true });
     await writeFile(name, data);
@@ -29,6 +32,40 @@ async function fixture(t) {
     await make(path.join(modelRoot, "pack", file));
   return { modelRoot, strataRoot, sandbox };
 }
+
+test("Windows mobile adapter migrates the old config and only unlocks a failed start after confirmed stop", { skip: process.platform !== "win32" }, async t => {
+  const f = await fixture(t, { ownerProfile: true });
+  const memoryBytes = 64 * 2 ** 30;
+  const configDir = path.join(f.modelRoot, "ktk-runtime");
+  const configFile = path.join(configDir, "run-config.json");
+  const ready = await validateSc117InferenceReady(f);
+  const oldConfig = sc117MobileServeConfig(f.modelRoot, memoryBytes, ready.expertProfile, {}, { legacyKvFlag: true });
+  await saveSc117OwnedConfig(configDir, oldConfig);
+  for (const { exitCode, after, expected } of [
+    { exitCode: 6, after: "stopped", expected: "unloaded" },
+    { exitCode: 6, after: "starting", expected: "error" },
+    { exitCode: 8, after: "stopped", expected: "error" },
+  ]) {
+    let statuses = 0;
+    const engine = createSc117StrataEngine({ localAppData: f.sandbox, memoryBytes, freedomProfile: true,
+      resolveModelRoot: async () => f.modelRoot, invokeCommand: async (_python, [, family, action]) => {
+        if (family === "runtime" && action === "status") return report({ state: ++statuses === 1 ? "stopped" : after });
+        if (family === "profile" && action === "list") return report({ profiles: [{ id: "ktk-sc117-iq3xxs" }] });
+        if (family === "profile" && action === "show") return report({ profile: { source_config: configFile } });
+        if (family === "runtime" && action === "start") {
+          const actual = JSON.parse(await readFile(configFile, "utf8"));
+          assert.deepEqual(actual, sc117MobileServeConfig(f.modelRoot, memoryBytes, ready.expertProfile));
+          throw Object.assign(new Error("engine detail"), { code: exitCode });
+        }
+        assert.fail("unexpected Strata request");
+      } });
+    const controller = createSc117ManualLifecycle({ engine });
+    await assert.rejects(controller.load({ ownerApproved: true }),
+      expected === "unloaded" ? /start_failed_runtime_stopped/ : /start_unconfirmed_manual_attention_required/);
+    assert.equal(controller.status().state, expected);
+    assert.equal(statuses, exitCode === 8 ? 1 : 2);
+  }
+});
 
 test("Block D --plan is read-only, loopback, offline and bounded", () => {
   const plan = sc117InferencePlan();

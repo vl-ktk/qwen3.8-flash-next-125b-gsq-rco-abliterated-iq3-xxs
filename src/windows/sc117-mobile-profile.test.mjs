@@ -12,7 +12,8 @@ test("mobile freedom config uses trained context and disables answer rewriting/s
   const arg = key => config.args[config.args.indexOf(key) + 1];
   assert.equal(arg("--max-context"), "262144");
   assert.equal(arg("--kv"), "int8");
-  assert.equal(arg("--kv-streaming"), "on");
+  assert.equal(arg("--kv-resident"), "32768");
+  assert.ok(!config.args.includes("--kv-streaming"));
   for (const key of ["answer_room", "reasoning_close_retry", "reasoning_loop_recovery", "tool_call_recovery", "fit_max_tokens"]) assert.equal(config[key], false);
   assert.equal(config.repeat_stop_tokens, 0);
   assert.equal(config.reasoning_budget_tokens, 0);
@@ -22,6 +23,18 @@ test("mobile freedom config uses trained context and disables answer rewriting/s
   assert.equal(custom.args[custom.args.indexOf("--max-context") + 1], "131072");
   assert.throws(() => sc117MobileServeConfig(root, 64 * 2 ** 30, expert, { context_tokens: 262145 }), /options_invalid/);
   assert.throws(() => sc117MobileServeConfig(root, 64 * 2 ** 30, expert, { exe: "untrusted" }), /options_invalid/);
+});
+
+test("mobile KV mode matches Strata setup without forwarding the setup-only flag", () => {
+  const root = path.resolve("fixture"), expert = path.resolve("expert-profile.bin");
+  for (const [ram, mode, context_tokens, expected] of [
+    [64, "on", 65536, true], [64, "on", 32768, false], [64, "off", 262144, false],
+    [64, "auto", 262144, true], [48, "auto", 262144, false],
+  ]) {
+    const { args } = sc117MobileServeConfig(root, ram * 2 ** 30, expert, { context_tokens, kv_streaming: mode });
+    assert.equal(args.includes("--kv-resident"), expected);
+    assert.ok(!args.includes("--kv-streaming"));
+  }
 });
 
 test("freedom config migration backs up exact recognized template and rejects modified configurations", async t => {
@@ -37,6 +50,12 @@ test("freedom config migration backs up exact recognized template and rejects mo
   const backup = (await readdir(dir)).find(x => /^run-config.pre-[a-f0-9]{64}.json$/.test(x));
   assert.deepEqual(JSON.parse(await readFile(path.join(dir, backup), "utf8")), base);
   assert.deepEqual(JSON.parse(await readFile(path.join(dir, "run-config.json"), "utf8")), freedom);
+  const oldMobile = sc117MobileServeConfig(root, 64 * 2 ** 30, expert, {}, { legacyKvFlag: true });
+  assert.deepEqual(oldMobile.args.slice(-2), ["--kv-streaming", "on"]);
+  const oldDir = path.join(root, "old-ktk-runtime");
+  await saveSc117OwnedConfig(oldDir, oldMobile);
+  await saveSc117OwnedConfig(oldDir, freedom, { migrateLegacy: true, recognizedPrevious: oldMobile });
+  assert.deepEqual(JSON.parse(await readFile(path.join(oldDir, "run-config.json"), "utf8")), freedom);
 });
 
 test("effective inference inspection exposes template and actual context without credentials", async () => {

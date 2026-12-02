@@ -402,10 +402,10 @@ export function createAcceptanceController({ inspectPreparation = inspectKtkUser
   let plan = null;
   let busy = false;
   const status = () => inspect();
-  const ready = async () => {
+  const ready = async ({ requireCompleted = true } = {}) => {
     const preparation = await inspectPreparation();
     const task = await status();
-    if (preparation.user_task_trusted !== true || preparation.installation_status !== "completed" ||
+    if (preparation.user_task_trusted !== true || (requireCompleted && preparation.installation_status !== "completed") ||
         preparation.job_status === "running") fail("acceptance_preparation_not_complete");
     if (task.task_trusted !== true || task.task_state !== "Ready") fail("acceptance_task_not_ready");
     return task;
@@ -416,7 +416,7 @@ export function createAcceptanceController({ inspectPreparation = inspectKtkUser
       if (busy) fail("acceptance_busy");
       busy = true;
       try {
-        await ready();
+        await ready({ requireCompleted: false });
         const attempt = newId();if (!ID.test(attempt)) fail("acceptance_nonce_unavailable");
         await queue({ schema: 1, action: "runtime_diagnostics", attempt, created_at: now(), expires_at: now() + 120000 });
         return { status: "queued", attempt, diagnostics_only: true, starts_model: false, completion_verified: false };

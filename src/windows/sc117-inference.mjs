@@ -69,7 +69,7 @@ export function sc117ServeConfig(root, memoryBytes, expertProfile) {
 // actual installed resources; no character, message or answer quota is added.
 // 262144 is the trained window documented by Strata v0.2.17. Hardware stability
 // at that window still requires owner-approved acceptance on the target PC.
-export function sc117MobileServeConfig(root, memoryBytes, expertProfile, options = {}) {
+export function sc117MobileServeConfig(root, memoryBytes, expertProfile, options = {}, { legacyKvFlag = false } = {}) {
   const defaults = { context_tokens: 262144, kv: "int8", kv_streaming: "on",
     resident_gib: sc117ResourceBudget(memoryBytes).resident_gib, vram_reserve_mib: 2048,
     cpu_workers: 0, prefill: 256, spec: 2 };
@@ -87,7 +87,16 @@ export function sc117MobileServeConfig(root, memoryBytes, expertProfile, options
   const replacements = { "--max-context": value.context_tokens, "--resident-budget-gib": value.resident_gib,
     "--vram-reserve-mib": value.vram_reserve_mib, "--prefill": value.prefill, "--spec": value.spec };
   config.args = config.args.map((item, i, args) => Object.hasOwn(replacements, args[i - 1]) ? String(replacements[args[i - 1]]) : item);
-  config.args.push("--kv", value.kv, "--kv-streaming", value.kv_streaming);
+  config.args.push("--kv", value.kv);
+  // Strata 0.2.17 setup takes --kv-streaming, but the native engine takes
+  // --kv-resident. Match setup's IQ3_XXS threshold and resident window.
+  const kvCellBytes = { int8: 1056, k8v4: 816, q4_0: 576 }[value.kv];
+  const autoMinRam = 42.9 + 10 + value.context_tokens * 13 * kvCellBytes / 1e9;
+  if (legacyKvFlag) config.args.push("--kv-streaming", value.kv_streaming);
+  else if (value.context_tokens >= 65536 && (value.kv_streaming === "on" ||
+    (value.kv_streaming === "auto" && memoryBytes / 2 ** 30 >= autoMinRam))) {
+    config.args.push("--kv-resident", "32768");
+  }
   if (value.cpu_workers) config.args.push("--pool-workers", String(value.cpu_workers));
   // Disable content-rewriting/reply-shortening heuristics in the pinned server.
   return { ...config, answer_room: false, repeat_stop_tokens: 0,
@@ -160,7 +169,10 @@ export async function strataCommand({ python, entry, cwd, env, args, invoke = ex
   let result;
   try { result = await invoke(python, [entry, ...args], { cwd, env, windowsHide: true, shell: false,
     timeout, maxBuffer: 1024 * 1024, encoding: "utf8" }); }
-  catch { fail("sc117_strata_command_failed"); }
+  catch (error) {
+    const commandExitCode = Number.isInteger(error?.code) && !error.killed && !error.signal ? error.code : null;
+    throw Object.assign(new Error("sc117_strata_command_failed"), { code: "sc117_strata_command_failed", commandExitCode });
+  }
   if (result?.exitCode && result.exitCode !== 0) fail("sc117_strata_command_failed");
   let data;
   try { data = JSON.parse(result.stdout); } catch { fail("sc117_strata_invalid_response"); }

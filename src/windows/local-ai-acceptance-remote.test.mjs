@@ -200,11 +200,26 @@ test("component integrity finding requires explicit failure, not a successful in
 test("diagnostic dispatch queues a no-inference action without manufacturing CUDA approval", async () => {
   const jobs = [];
   const controller = createAcceptanceController({ newId: () => attempt,
-    inspectPreparation: async () => ({ user_task_trusted: true, installation_status: "completed", job_status: "not_running" }),
+    inspectPreparation: async () => ({ user_task_trusted: true, installation_status: "failed", job_status: "not_running",
+      code: "local_ai_job_invalid_or_expired" }),
     inspect: async () => ready, queue: async job => jobs.push(job) });
   const result = await controller.diagnose();
   assert.equal(result.starts_model, false);assert.equal(jobs[0].action, "runtime_diagnostics");
+  await assert.rejects(controller.preview(), /preparation_not_complete/);
   await assert.rejects(controller.run(confirmation), /expired_or_mismatch/);
+});
+
+test("diagnostic dispatch still requires trusted idle tasks", async () => {
+  const stopped = { user_task_trusted: true, installation_status: "failed", job_status: "not_running" };
+  for (const [preparation, task, error] of [
+    [{ ...stopped, user_task_trusted: false }, ready, /preparation_not_complete/],
+    [{ ...stopped, job_status: "running" }, ready, /preparation_not_complete/],
+    [stopped, { ...ready, task_state: "Running" }, /task_not_ready/],
+  ]) {
+    const controller = createAcceptanceController({ inspectPreparation: async () => preparation,
+      inspect: async () => task, queue: async () => assert.fail("must not queue diagnostics") });
+    await assert.rejects(controller.diagnose(), error);
+  }
 });
 
 test("a diagnosed report is never accepted as CUDA generation evidence", async () => {
