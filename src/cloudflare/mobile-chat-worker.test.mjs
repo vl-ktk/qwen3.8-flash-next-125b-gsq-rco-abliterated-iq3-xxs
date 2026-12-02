@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFile } from "node:fs/promises";
+import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { createHmac, createHash, generateKeyPairSync, sign } from "node:crypto";
 import worker, { handleMobileRequest } from "./mobile-chat-worker.mjs";
 
@@ -156,4 +158,48 @@ test("browser Access cookie receives the same verification without forwarding cr
     assert.deepEqual(await response.json(), { error: "access_denied", reason });
   }
   assert.equal(forwarded.length, 1);
+});
+
+test("Workers runtime fetches the pinned Access JWKS without following redirects", async t => {
+  const issuer = "https://ktk-workerd-access-test.cloudflareaccess.com";
+  const redirectIssuer = "https://ktk-workerd-redirect-test.cloudflareaccess.com";
+  const script = await readFile(new URL("./mobile-chat-worker.mjs", import.meta.url), "utf8");
+  let certRequests = 0;
+  let originRequests = 0;
+  const mf = new Miniflare(convertV4MiniflareOptions({
+    name: "ktk-mobile-access-workerd", modules: true, script,
+    compatibilityDate: "2026-11-17", compatibilityFlags: ["global_fetch_strictly_public"],
+    bindings: { QWEN_MOBILE_TEAM_DOMAIN: issuer, QWEN_MOBILE_AUD: audience,
+      QWEN_MOBILE_OWNER_EMAIL: "owner@example.test", QWEN_MOBILE_SHARED_KEY: secret },
+    outboundService: async request => {
+      assert.equal(request.url, issuer + "/cdn-cgi/access/certs");
+      certRequests++;
+      return Response.json({ keys: [jwk] });
+    },
+    serviceBindings: { QWEN_MOBILE_ORIGIN: async request => {
+      assert.equal(new URL(request.url).pathname, "/api/status");
+      originRequests++;
+      return Response.json({ state: "unloaded" });
+    } },
+  }));
+  t.after(() => mf.dispose());
+  const authorized = await mf.dispatchFetch("https://qwen-mobile.example/api/status", {
+    headers: { "cf-access-jwt-assertion": token({ iss: issuer }) },
+  });
+  assert.equal(authorized.status, 200, await authorized.clone().text());
+  assert.equal(certRequests, 1);
+  assert.equal(originRequests, 1);
+
+  const { env, request, forwarded } = setup();
+  env.QWEN_MOBILE_TEAM_DOMAIN = redirectIssuer;
+  const refused = await handleMobileRequest(request("/api/status", {
+    assertion: token({ iss: redirectIssuer }),
+  }), env, async (url, options) => {
+    assert.equal(url, redirectIssuer + "/cdn-cgi/access/certs");
+    assert.equal(options.redirect, "manual");
+    return Response.redirect("https://unexpected.example/certs", 302);
+  });
+  assert.equal(refused.status, 401);
+  assert.equal((await refused.json()).reason, "access_certificates_unavailable");
+  assert.equal(forwarded.length, 0);
 });
