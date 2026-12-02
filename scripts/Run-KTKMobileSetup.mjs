@@ -120,7 +120,7 @@ export async function readProtectedMobileSetupJob({ invokeCommand = invoke } = {
 }
 const VERIFY_PACKAGE = `$ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
-$root=Join-Path $env:ProgramData 'KTK\\Updater\\public\\release-0.18.72'
+$root=Join-Path $env:ProgramData 'KTK\\Updater\\public\\release-0.18.73'
 $trusted=@('S-1-5-18','S-1-5-32-544')
 $writeMask=[long]([Security.AccessControl.FileSystemRights]::Write -bor [Security.AccessControl.FileSystemRights]::Delete -bor [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor [Security.AccessControl.FileSystemRights]::ChangePermissions -bor [Security.AccessControl.FileSystemRights]::TakeOwnership)
 function Assert-MobilePackageItem([string]$p) {
@@ -147,7 +147,7 @@ $ktkMobileStage=41
 Assert-MobilePackageTree $root
 $ktkMobileStage=42
 $manifest=Get-Content -LiteralPath (Join-Path $root 'MANIFEST.json') -Raw | ConvertFrom-Json
-if ($manifest.schema -ne 1 -or $manifest.package_version -cne '0.18.72' -or $manifest.target -cne 'windows-x64') { throw 'mobile_package_version_invalid' }
+if ($manifest.schema -ne 1 -or $manifest.package_version -cne '0.18.73' -or $manifest.target -cne 'windows-x64') { throw 'mobile_package_version_invalid' }
 $ktkMobileStage=43
 & (Join-Path $root 'Verify-KTKPackage.ps1') | Out-Null
 $ktkMobileStage=44
