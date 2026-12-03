@@ -156,5 +156,14 @@ try {
     if ($handoff -and $handoff.Lease) { $handoff.Lease.Dispose() }
     if ($systemCreated) { $folder.GetTask($systemName).Stop(0); $folder.DeleteTask($systemName,0) }
     if ($created) { $folder.GetTask($name).Stop(0); $folder.DeleteTask($name,0) }
-    if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
+    # The test restores a running listener before cleanup. Task Scheduler
+    # can report Stop before Windows releases the fixture's executable.
+    $cleanupDeadline = [DateTime]::UtcNow.AddSeconds(10)
+    while (Test-Path -LiteralPath $root) {
+        try { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop }
+        catch {
+            if ([DateTime]::UtcNow -ge $cleanupDeadline) { throw }
+            Start-Sleep -Milliseconds 250
+        }
+    }
 }
