@@ -6,7 +6,7 @@ Set-StrictMode -Version Latest
 if ($Remove -and ($Register -or $Start)) { throw 'mobile_startup_action_conflict' }
 if ($CheckOnly -and ($Register -or $Start -or $Remove)) { throw 'mobile_startup_action_conflict' }
 $installed = Join-Path $env:ProgramFiles 'KTK\QwenMCP'
-$release = Join-Path $env:ProgramData 'KTK\Updater\public\release-0.18.76'
+$release = Join-Path $env:ProgramData 'KTK\Updater\public\release-0.18.77'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 if ($root -cne $installed -and $root -cne $release) { throw 'mobile_startup_installed_package_required' }
 $trusted=@('S-1-5-18','S-1-5-32-544')
@@ -31,7 +31,7 @@ if ($root -ceq $release) {
     foreach ($p in @((Join-Path $env:ProgramData 'KTK'),(Join-Path $env:ProgramData 'KTK\Updater'),(Split-Path $release -Parent))) { Assert-MobilePackageItem $p }
     Assert-MobilePackageTree $root
     $manifest = Get-Content -LiteralPath (Join-Path $root 'MANIFEST.json') -Raw | ConvertFrom-Json
-    if ($manifest.schema -ne 1 -or $manifest.package_version -cne '0.18.76' -or $manifest.target -cne 'windows-x64') { throw 'mobile_package_version_invalid' }
+    if ($manifest.schema -ne 1 -or $manifest.package_version -cne '0.18.77' -or $manifest.target -cne 'windows-x64') { throw 'mobile_package_version_invalid' }
 }
 foreach ($dir in @((Split-Path $root -Parent),$root,(Join-Path $root 'bin'),(Join-Path $root 'runtime'),(Join-Path $root 'runtime\mobile-panel'))) {
     $item = Get-Item -LiteralPath $dir -Force -ErrorAction Stop
