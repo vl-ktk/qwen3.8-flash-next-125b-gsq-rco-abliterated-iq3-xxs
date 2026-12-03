@@ -1,4 +1,4 @@
-# Fixed task handoff for the 0.18.74 updater. Dot-sourced only from a verified package.
+# Fixed task handoff for the 0.18.75 updater. Dot-sourced only from a verified package.
 function Get-KTKMobileListeners([int]$Port) {
     @(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object LocalPort -eq $Port)
 }
@@ -84,10 +84,10 @@ function Get-KTKMobileHandoff([string]$Sid, [string]$KtkRoot) {
     if ($registered.Count -ne 1 -or $registered[0].State -notin @('Ready','Running')) { throw 'user_runner_mobile_listener_untrusted' }
     $public = Join-Path $env:ProgramData 'KTK\Updater\public'
     $path = [string]$registered[0].Actions[0].WorkingDirectory
-    $version = @('0.18.72','0.18.73','0.18.74').Where({ $path -ceq (Join-Path $public ('release-' + $_)) })
+    $version = @('0.18.72','0.18.73','0.18.74','0.18.75').Where({ $path -ceq (Join-Path $public ('release-' + $_)) })
     if ($version.Count -ne 1) { throw 'user_runner_mobile_listener_untrusted' }
     $old = Assert-KTKMobileTaskPackage $public $version[0]
-    $next = Assert-KTKMobileTaskPackage $public '0.18.74'
+    $next = Assert-KTKMobileTaskPackage $public '0.18.75'
     $scheduler = New-Object -ComObject Schedule.Service
     $scheduler.Connect()
     $folder = $scheduler.GetFolder('\')
@@ -144,9 +144,21 @@ function Complete-KTKMobileHandoff($Handoff) {
     $action.Arguments = '"' + (Join-Path $Handoff.Next 'runtime\mobile-panel\launcher.mjs') + '"'
     $action.WorkingDirectory = $Handoff.Next
     # TASK_UPDATE | TASK_DONT_ADD_PRINCIPAL_ACE | TASK_IGNORE_REGISTRATION_TRIGGERS.
-    # Retain the current user, existing logon trigger and DACL. Start is a separate owner action.
+    # Leave the existing descriptor in place. SYSTEM must not submit the
+    # original user's owner/group as a new security assignment.
     $Handoff.Touched = $true
-    $updated = $Handoff.Folder.RegisterTaskDefinition($Handoff.Name,$definition,52,$Handoff.Sid,$null,3,$Handoff.Sddl)
+    try {
+        $updated = $Handoff.Folder.RegisterTaskDefinition($Handoff.Name,$definition,52,$Handoff.Sid,$null,3,$null)
+    } catch {
+        $cause = $_.Exception
+        while ($cause.InnerException) { $cause = $cause.InnerException }
+        switch ('{0:x8}' -f $cause.HResult) {
+            '80070005' { throw 'user_runner_mobile_listener_registration_denied' }
+            '8007051b' { throw 'user_runner_mobile_listener_registration_owner' }
+            '80070057' { throw 'user_runner_mobile_listener_registration_invalid' }
+            default { throw 'user_runner_mobile_listener_registration_com_failed' }
+        }
+    }
     Assert-KTKMobileTaskDefinition $updated.Definition $Handoff.Sid $Handoff.Next
     if (-not $updated.Enabled -or $updated.GetSecurityDescriptor(7) -cne $Handoff.Sddl) {
         throw 'user_runner_mobile_listener_registration_unverified'
@@ -164,7 +176,7 @@ function Restore-KTKMobileHandoff($Handoff) {
     $restored = $task
     if ($task.Xml -cne $Handoff.Xml) {
         if ($path -cne $Handoff.Next -or $task.GetInstances(0).Count -ne 0) { throw 'user_runner_mobile_listener_rollback_required' }
-        $restored = $Handoff.Folder.RegisterTask($Handoff.Name,$Handoff.Xml,52,$Handoff.Sid,$null,3,$Handoff.Sddl)
+        $restored = $Handoff.Folder.RegisterTask($Handoff.Name,$Handoff.Xml,52,$Handoff.Sid,$null,3,$null)
     }
     Assert-KTKMobileTaskDefinition $restored.Definition $Handoff.Sid $Handoff.Old
     if (-not $restored.Enabled -or $restored.GetSecurityDescriptor(7) -cne $Handoff.Sddl) {

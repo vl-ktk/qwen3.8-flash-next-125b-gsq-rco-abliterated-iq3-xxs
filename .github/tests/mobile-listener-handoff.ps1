@@ -1,3 +1,4 @@
+param([switch]$SystemTest,[string]$FixtureName,[string]$FixtureRoot,[string]$FixtureSid)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
@@ -7,13 +8,46 @@ $name = 'KTKMobileHandoffFixture-' + [guid]::NewGuid().ToString('N')
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $root = Join-Path ([IO.Path]::GetTempPath()) $name
 $old = Join-Path $root 'release-0.18.72'
-$next = Join-Path $root 'release-0.18.74'
+$next = Join-Path $root 'release-0.18.75'
 $scheduler = New-Object -ComObject Schedule.Service
 $scheduler.Connect()
 $folder = $scheduler.GetFolder('\')
+if ($SystemTest) {
+    if ($sid -cne 'S-1-5-18' -or $FixtureName -cnotmatch '^KTKMobileHandoffFixture-[a-f0-9]{32}$' -or
+        $FixtureSid -cnotmatch '^S-1-5-21-(\d+-){3}\d+$' -or (Split-Path $FixtureRoot -Leaf) -cne $FixtureName) {
+        throw 'fixture_system_identity_invalid'
+    }
+    $result = Join-Path $FixtureRoot 'system-result.txt'
+    $handoff = $null
+    try {
+        $before = $folder.GetTask($FixtureName)
+        $source = Join-Path $FixtureRoot 'release-0.18.72'
+        $target = Join-Path $FixtureRoot 'release-0.18.75'
+        Assert-KTKMobileTaskDefinition $before.Definition $FixtureSid $source
+        $handoff = @{Name=$FixtureName;Folder=$folder;Old=$source;Next=$target;Sid=$FixtureSid;Root=$FixtureRoot;
+            Xml=$before.Xml;Sddl=$before.GetSecurityDescriptor(7);WasRunning=$true;Touched=$false;Lease=$null}
+        Suspend-KTKMobileListener $handoff
+        Complete-KTKMobileHandoff $handoff
+        $updated = $folder.GetTask($FixtureName)
+        if ($updated.GetSecurityDescriptor(7) -cne $handoff.Sddl -or $updated.GetInstances(0).Count -ne 0) { throw 'fixture_system_task_changed' }
+        $handoff.Lease.Dispose()
+        $handoff.Lease = $null
+        Restore-KTKMobileHandoff $handoff
+        Assert-KTKMobileTaskDefinition $folder.GetTask($FixtureName).Definition $FixtureSid $source
+        Set-Content -LiteralPath $result -Value 'KTK_MOBILE_SYSTEM_HANDOFF_OK'
+    } catch {
+        Set-Content -LiteralPath $result -Value ([string]$_.Exception.Message)
+        throw
+    } finally {
+        if ($handoff -and $handoff.Lease) { $handoff.Lease.Dispose() }
+    }
+    return
+}
 $handoff = $null
 $busy = $null
 $created = $false
+$systemCreated = $false
+$systemName = $name + '-System'
 try {
     foreach ($release in @($old,$next)) {
         $runtime = Join-Path $release 'runtime\mobile-panel'
@@ -87,10 +121,40 @@ try {
     if (@(Get-KTKMobileListeners 18767).Count -ne 0 -or $folder.GetTask($name).GetInstances(0).Count -ne 0) {
         throw 'fixture_replacement_started_listener'
     }
+    $handoff.Lease.Dispose()
+    $handoff.Lease = $null
+    Restore-KTKMobileHandoff $handoff
+    $deadline = [DateTime]::UtcNow.AddSeconds(20)
+    do {
+        if (@(Get-KTKMobileListeners 18767).Count -eq 1) { break }
+        Start-Sleep -Milliseconds 250
+    } while ([DateTime]::UtcNow -lt $deadline)
+
+    $system = $scheduler.NewTask(0)
+    $system.Principal.UserId = 'S-1-5-18'
+    $system.Principal.LogonType = 5
+    $system.Settings.AllowDemandStart = $true
+    $system.Settings.ExecutionTimeLimit = 'PT2M'
+    $action = $system.Actions.Create(0)
+    $action.Path = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $action.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -SystemTest -FixtureName "' + $name + '" -FixtureRoot "' + $root + '" -FixtureSid "' + $sid + '"'
+    $systemTask = $folder.RegisterTaskDefinition($systemName,$system,34,'S-1-5-18',$null,5,$null)
+    $systemCreated = $true
+    $null = $systemTask.Run($null)
+    $deadline = [DateTime]::UtcNow.AddSeconds(45)
+    $receipt = Join-Path $root 'system-result.txt'
+    do {
+        if ($systemTask.GetInstances(0).Count -eq 0 -and (Test-Path -LiteralPath $receipt -PathType Leaf)) { break }
+        Start-Sleep -Milliseconds 250
+    } while ([DateTime]::UtcNow -lt $deadline)
+    if (-not (Test-Path -LiteralPath $receipt -PathType Leaf)) { throw 'fixture_system_handoff_not_reported' }
+    $result = (Get-Content -LiteralPath $receipt -Raw).Trim()
+    if ($result -cne 'KTK_MOBILE_SYSTEM_HANDOFF_OK') { throw $result }
     Write-Output 'KTK_MOBILE_LISTENER_HANDOFF_FIXTURE_OK'
 } finally {
     if ($busy) { $busy.Stop() }
     if ($handoff -and $handoff.Lease) { $handoff.Lease.Dispose() }
+    if ($systemCreated) { $folder.GetTask($systemName).Stop(0); $folder.DeleteTask($systemName,0) }
     if ($created) { $folder.GetTask($name).Stop(0); $folder.DeleteTask($name,0) }
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
 }
