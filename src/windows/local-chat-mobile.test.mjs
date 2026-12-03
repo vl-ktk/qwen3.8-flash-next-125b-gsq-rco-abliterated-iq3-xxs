@@ -5,7 +5,7 @@ import { chatScript } from "./local-chat-ui.mjs";
 
 // Exercise the shipped browser script, not a duplicate state implementation.
 // No network, filesystem writes, real model, GPU or Windows services.
-function boot(storage = new Map(), replyText = "<script>alert(1)</script>", remote = false) {
+function boot(storage = new Map(), replyText = "<script>alert(1)</script>", remote = false, reasoning = "") {
   class Element {
     constructor(name = "") {
       this.name = name;
@@ -57,7 +57,7 @@ function boot(storage = new Map(), replyText = "<script>alert(1)</script>", remo
       if (options.method === "POST") {
         const value = JSON.parse(options.body);
         remoteJob = { id: "job-1", conversationId: value.conversationId, state: "completed", text: replyText };
-        remoteHistory.items.find(x => x.id === value.conversationId).messages.push({ role: "assistant", content: replyText });
+        remoteHistory.items.find(x => x.id === value.conversationId).messages.push({ role: "assistant", content: replyText, reasoning });
         remoteHistory.revision++;
       }
       return { ok: true, json: async () => ({ generation: remoteJob }) };
@@ -105,7 +105,7 @@ test("mobile history and chat messages work with real browser script, no HTML ex
   assert.equal(JSON.parse(gen.options.body).messages[0].content, "Кто ты?");
   assert.equal(elements.chat.children.length, 2);
   // An untrusted model answer must remain inert text, not become DOM markup.
-  assert.equal(elements.chat.children[1].children.at(-1).textContent, "<script>alert(1)</script>");
+  assert.equal(elements.chat.children[1].children.find(node => node.className === "bubble").textContent, "<script>alert(1)</script>");
   assert.equal(elements["active-title"].textContent, "Кто ты?");
   const serialized = [...storage.values()].join(" ");
   assert.match(serialized, /Кто ты/);
@@ -172,11 +172,29 @@ test("complete history survives restore, new chats and long answers without shel
   assert.equal(sent.messages.length, 2001);
   assert.equal(sent.messages[0].content, "original 0");
   assert.equal(sent.messages.at(-1).content, input);
-  assert.equal(elements.chat.children.at(-1).children.at(-1).textContent, longReply);
+  assert.equal(elements.chat.children.at(-1).children.find(node => node.className === "bubble").textContent, longReply);
   const restored = boot(storage);
   assert.equal(restored.elements.chat.children.length, 2002);
-  assert.equal(restored.elements.chat.children.at(-1).children.at(-1).textContent, longReply);
+  assert.equal(restored.elements.chat.children.at(-1).children.find(node => node.className === "bubble").textContent, longReply);
   restored.elements["new-chat"].events.click();
   assert.equal(restored.elements.conversations.children.length, 102);
   assert.equal(JSON.parse(storage.get("ktk-qwen-mobile-conversations-v1")).items.find(x => x.id === items[0].id).messages.length, 2002);
+});
+
+test("remote answer puts reasoning and actions outside the formatted body and keeps raw HTML inert", async () => {
+  const { elements } = boot(new Map(), "## Ответ\n\n**Готово** <script>alert(1)</script>\n\n- Пункт\n\n\`\`\`text\nкод\n\`\`\`", true, "Скрыто до раскрытия");
+  await new Promise(resolve => setImmediate(resolve));
+  elements.message.value = "Проверка";
+  await elements.composer.events.submit({ preventDefault() {} });
+  const assistant = elements.chat.children[1];
+  assert.deepEqual(assistant.children.map(node => node.className), ["entry-label", "reasoning", "bubble formatted", "message-actions"]);
+  assert.equal(assistant.children[1].children[0].name, "summary");
+  assert.equal(assistant.children[1].children[1].textContent, "Скрыто до раскрытия");
+  const body = assistant.children[2];
+  assert.deepEqual(body.children.map(node => node.name), ["h4", "p", "ul", "pre"]);
+  assert.equal(body.children[1].children[0].name, "strong");
+  assert.equal(body.children[1].children[1], " <script>alert(1)</script>");
+  assert.equal(body.children[3].children[0].textContent, "код");
+  assistant.children[3].children[1].events.click();
+  assert.match(body.textContent, /\*\*Готово\*\*/);
 });
