@@ -37,6 +37,8 @@ export const MOBILE_SETUP_EXIT_CODES = Object.freeze({
   mobile_setup_key_state_invalid: 45,
   mobile_setup_action_failed: 46,
   mobile_setup_existing_key_refused: 47,
+  mobile_setup_listener_configuration_failed: 48,
+  mobile_setup_listener_start_failed: 49,
 });
 export function classifyMobileSetupExit(error) {
   return Object.hasOwn(MOBILE_SETUP_EXIT_CODES, error?.code) ? MOBILE_SETUP_EXIT_CODES[error.code] : 1;
@@ -76,7 +78,7 @@ async function runPs(script, invokeCommand, timeout, pairing = null, fixedAction
       env: { ...process.env, KTK_MOBILE_PAIRING_ENVELOPE: pairing ? JSON.stringify(pairing) : "" },
     });
   } catch (error) {
-    if (fixedAction && Number.isInteger(error?.code) && error.code >= 40 && error.code <= 47) {
+    if (fixedAction && Number.isInteger(error?.code) && error.code >= 40 && error.code <= 49) {
       fail(Object.keys(MOBILE_SETUP_EXIT_CODES).find(name => MOBILE_SETUP_EXIT_CODES[name] === error.code));
     }
     fail("mobile_setup_fixed_script_failed");
@@ -120,7 +122,7 @@ export async function readProtectedMobileSetupJob({ invokeCommand = invoke } = {
 }
 const VERIFY_PACKAGE = `$ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
-$root=Join-Path $env:ProgramData 'KTK\\Updater\\public\\release-0.18.75'
+$root=Join-Path $env:ProgramData 'KTK\\Updater\\public\\release-0.18.76'
 $trusted=@('S-1-5-18','S-1-5-32-544')
 $writeMask=[long]([Security.AccessControl.FileSystemRights]::Write -bor [Security.AccessControl.FileSystemRights]::Delete -bor [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor [Security.AccessControl.FileSystemRights]::ChangePermissions -bor [Security.AccessControl.FileSystemRights]::TakeOwnership)
 function Assert-MobilePackageItem([string]$p) {
@@ -147,7 +149,7 @@ $ktkMobileStage=41
 Assert-MobilePackageTree $root
 $ktkMobileStage=42
 $manifest=Get-Content -LiteralPath (Join-Path $root 'MANIFEST.json') -Raw | ConvertFrom-Json
-if ($manifest.schema -ne 1 -or $manifest.package_version -cne '0.18.75' -or $manifest.target -cne 'windows-x64') { throw 'mobile_package_version_invalid' }
+if ($manifest.schema -ne 1 -or $manifest.package_version -cne '0.18.76' -or $manifest.target -cne 'windows-x64') { throw 'mobile_package_version_invalid' }
 $ktkMobileStage=43
 & (Join-Path $root 'Verify-KTKPackage.ps1') | Out-Null
 $ktkMobileStage=44
@@ -181,8 +183,9 @@ $pair = $env:KTK_MOBILE_PAIRING_ENVELOPE | ConvertFrom-Json
 `,
   start_listener: VERIFY_PACKAGE + `
 if ($key -cne 'KTK_MOBILE_KEY_VERIFIED') { throw 'key_unverified' }
-$ktkMobileStage=46
+$ktkMobileStage=48
 & (Join-Path $root 'Configure-KTKMobileStartup.ps1') -CheckOnly | Out-Null
+$ktkMobileStage=49
 & (Join-Path $root 'Configure-KTKMobileStartup.ps1') -Register -Start | Out-Null
 Write-Output 'KTK_MOBILE_LISTENER_START_REQUESTED'
 `,
