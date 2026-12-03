@@ -1,4 +1,4 @@
-# Fixed task handoff for the 0.18.75 updater. Dot-sourced only from a verified package.
+# Fixed task handoff for the 0.18.76 updater. Dot-sourced only from a verified package.
 function Get-KTKMobileListeners([int]$Port) {
     @(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object LocalPort -eq $Port)
 }
@@ -62,6 +62,15 @@ function Assert-KTKMobileTaskDefinition($Definition, [string]$Sid, [string]$Root
     }
 }
 
+function Start-KTKVerifiedMobileTask($Task, [string]$Sid, [string]$Root) {
+    Assert-KTKMobileTaskDefinition $Task.Definition $Sid $Root
+    if (-not $Task.Enabled) { throw 'mobile_startup_task_disabled' }
+    # Ask Task Scheduler to run the already verified interactive task. Its
+    # IgnoreNew policy covers a listener started concurrently by logon.
+    $running = $Task.Run($null)
+    if ($null -eq $running) { throw 'mobile_startup_run_unconfirmed' }
+}
+
 function Assert-KTKMobileListenerProcess($Listener, [string]$Sid, [string]$PackageRoot) {
     if ($Listener.LocalAddress -cne '127.0.0.1') { throw 'user_runner_mobile_listener_untrusted' }
     $node = [Regex]::Escape((Join-Path $PackageRoot 'bin\node.exe'))
@@ -84,10 +93,10 @@ function Get-KTKMobileHandoff([string]$Sid, [string]$KtkRoot) {
     if ($registered.Count -ne 1 -or $registered[0].State -notin @('Ready','Running')) { throw 'user_runner_mobile_listener_untrusted' }
     $public = Join-Path $env:ProgramData 'KTK\Updater\public'
     $path = [string]$registered[0].Actions[0].WorkingDirectory
-    $version = @('0.18.72','0.18.73','0.18.74','0.18.75').Where({ $path -ceq (Join-Path $public ('release-' + $_)) })
+    $version = @('0.18.72','0.18.73','0.18.74','0.18.75','0.18.76').Where({ $path -ceq (Join-Path $public ('release-' + $_)) })
     if ($version.Count -ne 1) { throw 'user_runner_mobile_listener_untrusted' }
     $old = Assert-KTKMobileTaskPackage $public $version[0]
-    $next = Assert-KTKMobileTaskPackage $public '0.18.75'
+    $next = Assert-KTKMobileTaskPackage $public '0.18.76'
     $scheduler = New-Object -ComObject Schedule.Service
     $scheduler.Connect()
     $folder = $scheduler.GetFolder('\')

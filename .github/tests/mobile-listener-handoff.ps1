@@ -1,4 +1,4 @@
-param([switch]$SystemTest,[string]$FixtureName,[string]$FixtureRoot,[string]$FixtureSid)
+param([switch]$SystemTest,[switch]$OriginalUserTest,[string]$FixtureName,[string]$FixtureRoot,[string]$FixtureSid)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
@@ -8,10 +8,24 @@ $name = 'KTKMobileHandoffFixture-' + [guid]::NewGuid().ToString('N')
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $root = Join-Path ([IO.Path]::GetTempPath()) $name
 $old = Join-Path $root 'release-0.18.72'
-$next = Join-Path $root 'release-0.18.75'
+$next = Join-Path $root 'release-0.18.76'
 $scheduler = New-Object -ComObject Schedule.Service
 $scheduler.Connect()
 $folder = $scheduler.GetFolder('\')
+if ($OriginalUserTest) {
+    if ($sid -cne $FixtureSid -or $FixtureName -cnotmatch '^KTKMobileHandoffFixture-[a-f0-9]{32}$' -or
+        (Split-Path $FixtureRoot -Leaf) -cne $FixtureName) { throw 'fixture_original_identity_invalid' }
+    $result = Join-Path $FixtureRoot 'original-result.txt'
+    try {
+        $task = $folder.GetTask($FixtureName)
+        Start-KTKVerifiedMobileTask $task $FixtureSid (Join-Path $FixtureRoot 'release-0.18.76')
+        Set-Content -LiteralPath $result -Value 'KTK_MOBILE_ORIGINAL_START_OK'
+    } catch {
+        Set-Content -LiteralPath $result -Value ([string]$_.Exception.Message)
+        throw
+    }
+    return
+}
 if ($SystemTest) {
     if ($sid -cne 'S-1-5-18' -or $FixtureName -cnotmatch '^KTKMobileHandoffFixture-[a-f0-9]{32}$' -or
         $FixtureSid -cnotmatch '^S-1-5-21-(\d+-){3}\d+$' -or (Split-Path $FixtureRoot -Leaf) -cne $FixtureName) {
@@ -22,7 +36,7 @@ if ($SystemTest) {
     try {
         $before = $folder.GetTask($FixtureName)
         $source = Join-Path $FixtureRoot 'release-0.18.72'
-        $target = Join-Path $FixtureRoot 'release-0.18.75'
+        $target = Join-Path $FixtureRoot 'release-0.18.76'
         Assert-KTKMobileTaskDefinition $before.Definition $FixtureSid $source
         $handoff = @{Name=$FixtureName;Folder=$folder;Old=$source;Next=$target;Sid=$FixtureSid;Root=$FixtureRoot;
             Xml=$before.Xml;Sddl=$before.GetSecurityDescriptor(7);WasRunning=$true;Touched=$false;Lease=$null}
@@ -34,6 +48,14 @@ if ($SystemTest) {
         $handoff.Lease = $null
         Restore-KTKMobileHandoff $handoff
         Assert-KTKMobileTaskDefinition $folder.GetTask($FixtureName).Definition $FixtureSid $source
+        $deadline = [DateTime]::UtcNow.AddSeconds(15)
+        do {
+            if (@(Get-KTKMobileListeners 18767).Count -eq 1) { break }
+            Start-Sleep -Milliseconds 250
+        } while ([DateTime]::UtcNow -lt $deadline)
+        $handoff.Xml = $folder.GetTask($FixtureName).Xml
+        Suspend-KTKMobileListener $handoff
+        Complete-KTKMobileHandoff $handoff
         Set-Content -LiteralPath $result -Value 'KTK_MOBILE_SYSTEM_HANDOFF_OK'
     } catch {
         Set-Content -LiteralPath $result -Value ([string]$_.Exception.Message)
@@ -47,7 +69,9 @@ $handoff = $null
 $busy = $null
 $created = $false
 $systemCreated = $false
+$originalCreated = $false
 $systemName = $name + '-System'
+$originalName = $name + '-Original'
 try {
     foreach ($release in @($old,$next)) {
         $runtime = Join-Path $release 'runtime\mobile-panel'
@@ -130,6 +154,7 @@ try {
         Start-Sleep -Milliseconds 250
     } while ([DateTime]::UtcNow -lt $deadline)
 
+    Set-Content -LiteralPath (Join-Path $next 'runtime\mobile-panel\launcher.mjs') -Value "import {createServer} from 'node:net'; createServer().listen(18767, '127.0.0.1');"
     $system = $scheduler.NewTask(0)
     $system.Principal.UserId = 'S-1-5-18'
     $system.Principal.LogonType = 5
@@ -150,10 +175,36 @@ try {
     if (-not (Test-Path -LiteralPath $receipt -PathType Leaf)) { throw 'fixture_system_handoff_not_reported' }
     $result = (Get-Content -LiteralPath $receipt -Raw).Trim()
     if ($result -cne 'KTK_MOBILE_SYSTEM_HANDOFF_OK') { throw $result }
+
+    $original = $scheduler.NewTask(0)
+    $original.Principal.UserId = $sid
+    $original.Principal.LogonType = 3
+    $original.Principal.RunLevel = 0
+    $original.Settings.AllowDemandStart = $true
+    $original.Settings.ExecutionTimeLimit = 'PT1M'
+    $action = $original.Actions.Create(0)
+    $action.Path = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $action.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -OriginalUserTest -FixtureName "' + $name + '" -FixtureRoot "' + $root + '" -FixtureSid "' + $sid + '"'
+    $originalTask = $folder.RegisterTaskDefinition($originalName,$original,34,$sid,$null,3,$null)
+    $originalCreated = $true
+    $null = $originalTask.Run($null)
+    $receipt = Join-Path $root 'original-result.txt'
+    $deadline = [DateTime]::UtcNow.AddSeconds(35)
+    do {
+        $listeners = @(Get-KTKMobileListeners 18767)
+        if ($listeners.Count -eq 1 -and (Test-Path -LiteralPath $receipt -PathType Leaf)) { break }
+        Start-Sleep -Milliseconds 250
+    } while ([DateTime]::UtcNow -lt $deadline)
+    if (-not (Test-Path -LiteralPath $receipt -PathType Leaf)) { throw 'fixture_original_start_not_reported' }
+    $result = (Get-Content -LiteralPath $receipt -Raw).Trim()
+    if ($result -cne 'KTK_MOBILE_ORIGINAL_START_OK') { throw $result }
+    if ($listeners.Count -ne 1) { throw 'fixture_rebound_listener_did_not_start' }
+    Assert-KTKMobileListenerProcess $listeners[0] $sid $next
     Write-Output 'KTK_MOBILE_LISTENER_HANDOFF_FIXTURE_OK'
 } finally {
     if ($busy) { $busy.Stop() }
     if ($handoff -and $handoff.Lease) { $handoff.Lease.Dispose() }
+    if ($originalCreated) { $folder.GetTask($originalName).Stop(0); $folder.DeleteTask($originalName,0) }
     if ($systemCreated) { $folder.GetTask($systemName).Stop(0); $folder.DeleteTask($systemName,0) }
     if ($created) { $folder.GetTask($name).Stop(0); $folder.DeleteTask($name,0) }
     # The test restores a running listener before cleanup. Task Scheduler
