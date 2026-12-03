@@ -54,7 +54,7 @@ try { $existing = $folder.GetTask($name) }
 catch {
     $cause = $_.Exception
     while ($cause.InnerException) { $cause = $cause.InnerException }
-    if (('{0:x8}' -f $cause.HResult) -notin @('80070002','8004130f')) { throw }
+    if (('{0:x8}' -f $cause.HResult) -cne '80070002') { throw }
 }
 if ($existing) { Assert-KTKMobileTaskDefinition $existing.Definition $sid $root }
 if ($Remove) {
