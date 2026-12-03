@@ -88,7 +88,8 @@ export function createLocalAiRemoteController({
     try {
       const state = await status();
       if (state.user_task_trusted !== true || state.job_status === "running") fail("local_ai_user_task_untrusted_or_busy");
-      const job = { schema: 1, action: operation, attempt: newId(), created_at: now(), expires_at: now() + JOB_LIFETIME };
+      const createdAt = now();
+      const job = { schema: 1, action: operation, attempt: newId(), created_at: createdAt, expires_at: createdAt + JOB_LIFETIME };
       validateLocalAiJob(job, now());
       const result = await queue(job);
       return { status: result?.status === "queued" ? "queued" : "waiting_for_login",
