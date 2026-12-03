@@ -17,8 +17,8 @@ $diagnosticOnly = $Version -ceq '0.18.37'
 # 0.18.41 only synchronizes the existing trusted interactive task runner to
 # the audited no-inference payload and retries its SAME approved repair job.
 # Versions 0.18.43/44 refresh the user runner without queueing or starting work.
-$userRunnerOnly = $Version -in @('0.18.41','0.18.43','0.18.44','0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67','0.18.68','0.18.69','0.18.70','0.18.71','0.18.72','0.18.73')
-$acceptanceRelease = $Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67','0.18.68','0.18.69','0.18.70','0.18.71','0.18.72','0.18.73')
+$userRunnerOnly = $Version -in @('0.18.41','0.18.43','0.18.44','0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67','0.18.68','0.18.69','0.18.70','0.18.71','0.18.72','0.18.73','0.18.74')
+$acceptanceRelease = $Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67','0.18.68','0.18.69','0.18.70','0.18.71','0.18.72','0.18.73','0.18.74')
 $rotateUpdater = $updaterUpgradeOnly -or $acceptanceRelease
 # The already-installed 0.18.12 updater launches PowerShell with an explicit
 # limited environment and no PATH. Repair native command lookup INSIDE the
@@ -156,17 +156,27 @@ function Write-KTKUpgradeRegistration([hashtable]$Value) {
     } catch { Write-Output 'KTK_UPDATER_UPGRADE_REGISTRATION_RECEIPT_UNAVAILABLE' }
 }
 $upgradeRegistration = @{schema=1;version=$Version;at=[DateTime]::UtcNow.ToString('o');status='attempted';code=$null}
-if ($Version -in @('0.18.36','0.18.38','0.18.39','0.18.40','0.18.42','0.18.45','0.18.46','0.18.47','0.18.48','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67','0.18.68','0.18.69','0.18.70','0.18.71','0.18.72','0.18.73')) { Write-KTKUpgradeRegistration $upgradeRegistration }
+if ($Version -in @('0.18.36','0.18.38','0.18.39','0.18.40','0.18.42','0.18.45','0.18.46','0.18.47','0.18.48','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67','0.18.68','0.18.69','0.18.70','0.18.71','0.18.72','0.18.73','0.18.74')) { Write-KTKUpgradeRegistration $upgradeRegistration }
 
 # The live MCP transaction always gets its normal health gate and rollback.
-& (Join-Path $PackagePath 'Maintain-KTKMCP.ps1') -Action Update -PackagePath $PackagePath -Resume -UpdaterApproved
+# The mobile handoff must succeed first. After MCP has advanced, the same
+# release cannot be reapplied to finish a deferred handoff.
+$preflightMobileHandoff = $Version -ceq '0.18.74'
+if ($preflightMobileHandoff) {
+    $handoffOutput = @(& (Join-Path $PackagePath 'Sync-KTKUserRunner.ps1') -PackagePath $PackagePath -Version $Version -UpdateMcpAfterMobileHandoff)
+    if ($handoffOutput -notcontains 'KTK_USER_RUNNER_SYNCED') { throw 'unified_update_mobile_handoff_unverified' }
+    $handoffOutput | Write-Output
+} else {
+    & (Join-Path $PackagePath 'Maintain-KTKMCP.ps1') -Action Update -PackagePath $PackagePath -Resume -UpdaterApproved
+}
 
 # A separately owner-confirmed Local AI job may be waiting on an obsolete
 # user-owned KTK entrypoint. Update only its three fixed audited scripts from
 # this already verified release, then re-run the SAME approved job attempt.
 # Failure never rolls back the independently healthy MCP-only upgrade.
 $runnerCode = $(if ($updaterUpgradeOnly) { 'updater_upgrade_only' } elseif ($diagnosticOnly) { 'diagnostic_only' } else { 'user_runner_unknown' })
-if (-not ($updaterUpgradeOnly -or $diagnosticOnly)) { try {
+if ($preflightMobileHandoff) { $runnerCode = 'user_runner_synced' }
+elseif (-not ($updaterUpgradeOnly -or $diagnosticOnly)) { try {
     $runnerOutput = @(& (Join-Path $PackagePath 'Sync-KTKUserRunner.ps1') -PackagePath $PackagePath -Version $Version)
     if ($runnerOutput -contains 'KTK_LOCAL_AI_APPROVED_JOB_REQUEUED') { $runnerCode = 'approved_job_requeued' }
     elseif ($runnerOutput -contains 'KTK_LOCAL_AI_AWAITS_USER_LOGIN') { $runnerCode = 'awaiting_user_login' }
@@ -229,7 +239,7 @@ try {
     if (-not (Test-Path -LiteralPath $reportRoot -PathType Container) -or
         ([IO.File]::GetAttributes($reportRoot) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'user_runner_report_directory_untrusted' }
     $report = @{schema=1;code=$runnerCode;version=$Version;at=[DateTime]::UtcNow.ToString('o')}
-    if ($Version -in @('0.18.68','0.18.69','0.18.70','0.18.71','0.18.72','0.18.73')) { $report.mobile_acl = @(Get-KTKMobileAclDiagnostic) }
+    if ($Version -in @('0.18.68','0.18.69','0.18.70','0.18.71','0.18.72','0.18.73','0.18.74')) { $report.mobile_acl = @(Get-KTKMobileAclDiagnostic) }
     try {
         if ($runnerCode -eq 'approved_job_requeued') { Start-Sleep -Milliseconds 5000 }
         $task = Get-ScheduledTask -TaskName 'KTKQwenUserUpdater' -TaskPath '\' -ErrorAction Stop

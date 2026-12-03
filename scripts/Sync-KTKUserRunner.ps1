@@ -3,17 +3,19 @@
 # credentials, or invents a new model-download approval.
 param([Parameter(Mandatory=$true)][string]$PackagePath,
       [Parameter(Mandatory=$true)][string]$Version,
-      [switch]$CheckOnly)
+      [switch]$CheckOnly,
+      [switch]$UpdateMcpAfterMobileHandoff)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if ($Version -cnotmatch '^0\.18\.[1-9][0-9]{0,3}$') { throw 'user_runner_version_invalid' }
-$syncOnly = $Version -in @('0.18.43','0.18.44','0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67','0.18.68','0.18.69','0.18.70','0.18.71','0.18.72','0.18.73')
+if ($UpdateMcpAfterMobileHandoff -and ($Version -cne '0.18.74' -or $CheckOnly)) { throw 'user_runner_handoff_version_invalid' }
+$syncOnly = $Version -in @('0.18.43','0.18.44','0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67','0.18.68','0.18.69','0.18.70','0.18.71','0.18.72','0.18.73','0.18.74')
 $files = @('Run-KTKUserUpdate.mjs','Run-KTKLocalAIJob.mjs','runtime\local-ai-setup.mjs')
 $newFiles = @()
 if ($syncOnly) {
     $files += @('runtime\strata-installer.mjs','runtime\sc117-model.mjs','runtime\sc117-inference.mjs')
 }
-if ($Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67','0.18.68','0.18.69','0.18.70','0.18.71','0.18.72','0.18.73')) {
+if ($Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67','0.18.68','0.18.69','0.18.70','0.18.71','0.18.72','0.18.73','0.18.74')) {
     $newFiles = @('Run-KTKCUDAAcceptance.mjs','Start-KTKLocalChat.mjs','Start-KTKLocalChat.cmd',
         'runtime\sc117-lifecycle.mjs','runtime\local-chat.mjs','runtime\local-chat-ui.mjs','runtime\sc117-acceptance.mjs',
         'runtime\local-ai-acceptance-remote.mjs')
@@ -220,7 +222,7 @@ function Restore-KTKMobileAncestorMetadata($Changes) {
     }
 }
 
-$mobileRelease = $Version -in @('0.18.66','0.18.67','0.18.68','0.18.69','0.18.70','0.18.71','0.18.72','0.18.73')
+$mobileRelease = $Version -in @('0.18.66','0.18.67','0.18.68','0.18.69','0.18.70','0.18.71','0.18.72','0.18.73','0.18.74')
 if ($mobileRelease) {
     # Both new dependencies are also required by the revised remote-update
     # imports used by the existing original-user runtime.
@@ -275,7 +277,7 @@ if ($ownerFile.PSIsContainer -or ($ownerFile.Attributes -band [IO.FileAttributes
     $ownerFile.Length -lt 1 -or $ownerFile.Length -gt 4096) { throw 'user_runner_owner_untrusted' }
 $owner = Get-Content -LiteralPath $ownerFile.FullName -Raw | ConvertFrom-Json
 if ($owner.schema -ne 1 -or [string]$owner.sid -cne $sid) { throw 'user_runner_owner_untrusted' }
-if ($Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67','0.18.68','0.18.69','0.18.70','0.18.71','0.18.72','0.18.73')) {
+if ($Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67','0.18.68','0.18.69','0.18.70','0.18.71','0.18.72','0.18.73','0.18.74')) {
     # A running local panel may own the model. Do not modify its user runtime.
     $tcp = [Net.Sockets.TcpClient]::new()
     $panelListening = $false
@@ -285,17 +287,22 @@ if ($Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','
     if ($panelListening) { throw 'user_runner_panel_running' }
 }
 
+$mobileHandoff = $null
 if ($mobileRelease) {
-    # Do not replace runtime components under an active mobile listener or
-    # a running/queued setup task. No process is stopped by this migration.
+    # A running setup task may be using the old user-scoped files.
     $mobileTasks = @(Get-ScheduledTask -TaskPath '\' -ErrorAction Stop | Where-Object { $_.TaskName -ceq 'KTKQwenMobileSetup' })
     if ($mobileTasks.Count -gt 1 -or ($mobileTasks.Count -eq 1 -and $mobileTasks[0].State -ne 'Ready')) { throw 'user_runner_mobile_task_busy' }
-    $tcp = [Net.Sockets.TcpClient]::new()
-    $mobileListening = $false
-    try { $tcp.Connect('127.0.0.1',18767); $mobileListening = $true }
-    catch {}
-    finally { $tcp.Dispose() }
-    if ($mobileListening) { throw 'user_runner_mobile_panel_running' }
+    if ($Version -ceq '0.18.74') {
+        . (Join-Path $PackagePath 'Move-KTKMobileListener.ps1')
+        $mobileHandoff = Get-KTKMobileHandoff $sid $ktkRoot
+    } else {
+        $tcp = [Net.Sockets.TcpClient]::new()
+        $mobileListening = $false
+        try { $tcp.Connect('127.0.0.1',18767); $mobileListening = $true }
+        catch {}
+        finally { $tcp.Dispose() }
+        if ($mobileListening) { throw 'user_runner_mobile_panel_running' }
+    }
 }
 
 # Stage and verify every byte before replacing any existing file. A crash
@@ -322,6 +329,10 @@ try {
         if ((Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash -cne $digest) { throw 'user_runner_staging_checksum' }
         $staged += @{temp=$tmp;target=$target;backup=$backup;sha256=$digest;created=$created}
     }
+    if ($mobileHandoff) {
+        $failureStage = 'mobile_listener_stop'
+        Suspend-KTKMobileListener $mobileHandoff
+    }
     $failureStage = 'replace_files'
     foreach ($item in $staged) {
         if ($item.created) { [IO.File]::Move($item.temp,$item.target) }
@@ -329,7 +340,7 @@ try {
         $changes += $item
         if ((Get-FileHash -LiteralPath $item.target -Algorithm SHA256).Hash -cne $item.sha256) { throw 'user_runner_written_checksum' }
     }
-    if ($Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67','0.18.68','0.18.69','0.18.70','0.18.71','0.18.72','0.18.73')) {
+    if ($Version -in @('0.18.45','0.18.47','0.18.49','0.18.50','0.18.51','0.18.52','0.18.53','0.18.54','0.18.55','0.18.56','0.18.57','0.18.58','0.18.59','0.18.60','0.18.61','0.18.62','0.18.63','0.18.64','0.18.65','0.18.66','0.18.67','0.18.68','0.18.69','0.18.70','0.18.71','0.18.72','0.18.73','0.18.74')) {
         $failureStage = 'cuda_registration'
         & (Join-Path $PackagePath 'Register-KTKCUDAAcceptance.ps1') -UserRoot $root -OwnerSid $sid | Out-Null
     }
@@ -340,6 +351,14 @@ try {
         $mobileAclChanges = @(Grant-KTKMobileAncestorMetadata $sid)
         $failureStage = 'mobile_registration'
         & (Join-Path $PackagePath 'Register-KTKMobileSetup.ps1') -UserRoot $root -OwnerSid $sid | Out-Null
+    }
+    if ($mobileHandoff) {
+        $failureStage = 'mobile_listener_registration'
+        Complete-KTKMobileHandoff $mobileHandoff
+    }
+    if ($UpdateMcpAfterMobileHandoff) {
+        $failureStage = 'mobile_mcp_update'
+        & (Join-Path $PackagePath 'Maintain-KTKMCP.ps1') -Action Update -PackagePath $PackagePath -Resume -UpdaterApproved
     }
     $syncSucceeded = $true
 } catch {
@@ -373,9 +392,14 @@ try {
     }
     throw $failureCode
 } finally {
+    if ($mobileHandoff -and $mobileHandoff.Lease) { $mobileHandoff.Lease.Dispose() }
     foreach ($item in $staged) {
         if (Test-Path -LiteralPath $item.temp -PathType Leaf) { Remove-Item -LiteralPath $item.temp -Force }
         if ($syncSucceeded -and (Test-Path -LiteralPath $item.backup -PathType Leaf)) { Remove-Item -LiteralPath $item.backup -Force }
+    }
+    if (-not $syncSucceeded -and $mobileHandoff -and $mobileHandoff.Touched) {
+        try { Restore-KTKMobileHandoff $mobileHandoff }
+        catch { throw 'user_runner_mobile_listener_rollback_required' }
     }
 }
 Write-Output 'KTK_USER_RUNNER_SYNCED'
