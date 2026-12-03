@@ -250,3 +250,19 @@ test("loopback signed Stage 3 API separates previews, confirmations, status and 
   assert.equal(result.status, "queued");
   await assert.rejects(() => callLocalUpdater("local_ai_install", { plan_id: plan.plan_id, confirmation: plan.owner_chat_confirmation }, { keyText, port }), /updater_unavailable/);
 });
+
+
+test("confirmed local AI jobs retain their exact lifetime when the clock ticks during dispatch", async () => {
+  let clock = 1000;
+  const queued = [];
+  const controller = createLocalAiRemoteController({
+    now: () => clock++, newId: () => id,
+    inspect: async () => ready(), queue: async job => { queued.push(job); return { status: "queued" }; },
+  });
+  const plan = await controller.preview({ operation: "prepare" });
+  const result = await controller.install({ plan_id: plan.plan_id, confirmation: plan.owner_chat_confirmation });
+  assert.equal(result.status, "queued");
+  assert.equal(queued.length, 1);
+  assert.equal(queued[0].expires_at - queued[0].created_at, 86400000);
+  assert.equal(result.local_model_started, false);
+});
