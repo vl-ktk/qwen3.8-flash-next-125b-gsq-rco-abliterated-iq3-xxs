@@ -8,7 +8,7 @@ $name = 'KTKMobileHandoffFixture-' + [guid]::NewGuid().ToString('N')
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $root = Join-Path ([IO.Path]::GetTempPath()) $name
 $old = Join-Path $root 'release-0.18.72'
-$next = Join-Path $root 'release-0.18.77'
+$next = Join-Path $root 'release-0.18.78'
 $scheduler = New-Object -ComObject Schedule.Service
 $scheduler.Connect()
 $folder = $scheduler.GetFolder('\')
@@ -18,7 +18,7 @@ if ($OriginalUserTest) {
     $result = Join-Path $FixtureRoot 'original-result.txt'
     try {
         $task = $folder.GetTask($FixtureName)
-        Start-KTKVerifiedMobileTask $task $FixtureSid (Join-Path $FixtureRoot 'release-0.18.77')
+        Start-KTKVerifiedMobileTask $task $FixtureSid (Join-Path $FixtureRoot 'release-0.18.78')
         Set-Content -LiteralPath $result -Value 'KTK_MOBILE_ORIGINAL_START_OK'
     } catch {
         Set-Content -LiteralPath $result -Value ([string]$_.Exception.Message)
@@ -36,7 +36,7 @@ if ($SystemTest) {
     try {
         $before = $folder.GetTask($FixtureName)
         $source = Join-Path $FixtureRoot 'release-0.18.72'
-        $target = Join-Path $FixtureRoot 'release-0.18.77'
+        $target = Join-Path $FixtureRoot 'release-0.18.78'
         Assert-KTKMobileTaskDefinition $before.Definition $FixtureSid $source
         $handoff = @{Name=$FixtureName;Folder=$folder;Old=$source;Next=$target;Sid=$FixtureSid;Root=$FixtureRoot;
             Xml=$before.Xml;Sddl=$before.GetSecurityDescriptor(7);WasRunning=$true;Touched=$false;Lease=$null}
