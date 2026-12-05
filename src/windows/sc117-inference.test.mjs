@@ -49,7 +49,7 @@ test("Windows mobile adapter migrates the old config and only unlocks a failed s
     let statuses = 0;
     const engine = createSc117StrataEngine({ localAppData: f.sandbox, memoryBytes, freedomProfile: true,
       resolveModelRoot: async () => f.modelRoot, invokeCommand: async (_python, [, family, action]) => {
-        if (family === "runtime" && action === "status") return report({ state: ++statuses === 1 ? "stopped" : after });
+        if (family === "runtime" && action === "status") return report({ profile: "ktk-sc117-iq3xxs", state: ++statuses === 1 ? "stopped" : after });
         if (family === "profile" && action === "list") return report({ profiles: [{ id: "ktk-sc117-iq3xxs" }] });
         if (family === "profile" && action === "show") return report({ profile: { source_config: configFile } });
         if (family === "runtime" && action === "start") {

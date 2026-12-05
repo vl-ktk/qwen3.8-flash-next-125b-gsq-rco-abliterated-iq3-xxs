@@ -165,12 +165,20 @@ function pythonEnvironment(strataRoot, apiKey) {
     STRATA_API_KEY: apiKey, PYTHONUTF8: "1", PYTHONNOUSERSITE: "1", PYTHONDONTWRITEBYTECODE: "1", PYTHONHOME: "", PYTHONPATH: "" };
 }
 
-export async function strataCommand({ python, entry, cwd, env, args, invoke = execFileAsync, timeout = 30000 }) {
+export async function strataCommand({ python, entry, cwd, env, args, invoke = execFileAsync, timeout = 30000, allowStaleStatus = false }) {
   let result;
   try { result = await invoke(python, [entry, ...args], { cwd, env, windowsHide: true, shell: false,
     timeout, maxBuffer: 1024 * 1024, encoding: "utf8" }); }
   catch (error) {
     const commandExitCode = Number.isInteger(error?.code) && !error.killed && !error.signal ? error.code : null;
+    // Only the pinned read-only status command has this documented nonzero JSON result.
+    if (allowStaleStatus && commandExitCode === 6 &&
+        JSON.stringify(args) === JSON.stringify(["runtime", "status", "--profile", PROFILE, "--output", "json"])) {
+      let status;
+      try { status = JSON.parse(error.stdout); } catch { /* fail closed below */ }
+      if (status?.schema_version === 1 && status.ok === false && status.profile === PROFILE &&
+          status.state === "stale" && status.error === "owner_host_lost" && status.exit_code === 6) return status;
+    }
     throw Object.assign(new Error("sc117_strata_command_failed"), { code: "sc117_strata_command_failed", commandExitCode });
   }
   if (result?.exitCode && result.exitCode !== 0) fail("sc117_strata_command_failed");
