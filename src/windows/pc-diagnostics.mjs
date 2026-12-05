@@ -164,7 +164,7 @@ export function normalizePcInstallDiagnostics(raw) {
     task_last_result: integer(report.task_last_result, 0xFFFFFFFF),
     task_last_run_utc: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(report.task_last_run_utc ?? "") ? report.task_last_run_utc : null,
   } : null;
-  if (sync && ["0.18.68","0.18.69","0.18.70","0.18.71","0.18.72","0.18.73","0.18.74","0.18.75","0.18.76","0.18.77"].includes(report.version) && report.mobile_acl !== undefined) sync.mobile_acl = normalizeMobileAclDiagnostic(report.mobile_acl);
+  if (sync && ["0.18.68","0.18.69","0.18.70","0.18.71","0.18.72","0.18.73","0.18.74","0.18.75","0.18.76","0.18.77","0.18.78"].includes(report.version) && report.mobile_acl !== undefined) sync.mobile_acl = normalizeMobileAclDiagnostic(report.mobile_acl);
   const systemReport = record(raw.system_task_diagnostic) ? raw.system_task_diagnostic : null;
   const reportTime = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value) ? value : null;
   const upgrade = record(raw.updater_upgrade) ? raw.updater_upgrade : null;

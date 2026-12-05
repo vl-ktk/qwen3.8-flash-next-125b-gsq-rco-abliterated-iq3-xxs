@@ -1,3 +1,13 @@
+## 05.12.2026 — .78 candidate CI version assertions
+
+- ALEX tunnel healthy, 4 connections since 21:25:31 UTC; Qwen MCP still refuses eligible linked account. Installed version remains last-recorded .76, no fresh service/model proof. Main d1e676dae3561d32eba7e29c8ca234c55123dcec. PR #172 head 4552ea8b1c19245aed71f2e064a748ffd94a42f2 versioned .78. Edge run 47224700931: 389 pass, 5 fail, 5 skip. Windows run 47224700927: 5/6 jobs passed. Failures due to stale .77 runner path assertion and six test regexes missing retained .77 in .78 allowlists. Correct those exact expectations; no production logic/security changes. Rerun CI before merge. No deployment, no changes to credentials or model.
+
+## 04.12.2026 — продолжение после Codex: PR #172
+
+- Main d1e676dae3561d32eba7e29c8ca234c55123dcec, PR #171 merged; Windows release .77 workflow 47222271309 succeeded all three jobs. Main Edge 47222271137 failed in local-ai-remote.test.mjs:249 at signed Stage 3 install (updater_unavailable). Catalog still ends at .76; no .77 installation confirmed. Last recorded ALEX .76, rollback .75, MCP Worker v75 722669e3-5725-44e2-a916-01bdfd5a67a1. Current ALEX read-only requests rejected: link_id must identify an eligible linked account.
+- Identical local-ai-remote.mjs blob f6a67bbe09ce7251f23b5febe7db343249445237 in .76 and .77. Reproduced actual controller with injected monotonically ticking clock: two now() calls made job lifetime exceed 86400000ms, validation threw local_ai_job_invalid_or_expired before queue. Regression commit baad5727443d9da6ada26cd83f6aa4db0d003f07. Fix commit b9ed8f7bcc72d895de7cb1cb2052a5dbe2bd0b02 captures createdAt once. Executed extracted actual controller before/after: RED rejected/no queue, GREEN queued/exact lifetime/replay rejected. Full CI not yet observed. PR #172 branch fix/local-ai-job-clock-boundary. No deployment or model/key action.
+- Next: verify full PR CI; version the fixed payload as a new release (do not replace immutable .77), confirm actual release digest, reconnect Qwen MCP and verify model unloaded/live versions before any rollout. After owner-authorized deployment verify listener, real Safari layout/response, unload/reload. Owner explicitly deferred AI Agent Engine API integration. No new infrastructure.
+
 ## Раскладка чата на iPhone — кандидат 0.18.77
 
 - Владелец подтвердил ответ модели в Safari на ALEX 0.18.76. Скриншот показал, что подпись, рассуждение и текст ответа делили горизонтальную строку. Фактическая выгрузка и повторная загрузка в этом сеансе ещё не подтверждены.
