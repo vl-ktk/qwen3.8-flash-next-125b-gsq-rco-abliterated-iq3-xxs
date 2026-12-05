@@ -119,6 +119,30 @@ export function createSc117ManualLifecycle({ engine } = {}) {
       ? engine.describe(handle) : { state, model_metadata: "unavailable_until_loaded" } };
 }
 
+// Explicit load preflight: never modify a foreign or active profile.
+export async function prepareSc117RuntimeProfile(command, configFile) {
+  const statusArgs = ["runtime", "status", "--profile", PROFILE, "--output", "json"];
+  const before = await command(statusArgs, 30000, true);
+  if (before.profile !== PROFILE || !["stopped", "stale"].includes(before.state))
+    fail("sc117_lifecycle_runtime_already_active");
+  const profiles = await command(["profile", "list", "--output", "json"]);
+  if (!Array.isArray(profiles.profiles)) fail("sc117_lifecycle_profile_inventory_invalid");
+  const exists = profiles.profiles.some(p => p.id === PROFILE);
+  if (exists) {
+    const existing = await command(["profile", "show", PROFILE, "--output", "json"]);
+    if (existing.profile?.source_config !== configFile) fail("sc117_lifecycle_foreign_profile");
+  }
+  if (before.state === "stale") {
+    if (!exists) fail("sc117_lifecycle_foreign_profile");
+    // The pinned Strata CLI attests its own orphaned processes; it never stops a live owner.
+    await command(["runtime", "cleanup", "--profile", PROFILE, "--output", "json"], 120000);
+    const after = await command(statusArgs, 30000, true);
+    if (after.profile !== PROFILE || after.state !== "stopped")
+      fail("sc117_lifecycle_runtime_recovery_unconfirmed");
+  }
+  return profiles;
+}
+
 // Real Strata adapter, pinned to the one KTK-owned SC117 profile and loopback.
 // No user-chosen paths, commands, ports, models or URLs reach execFile.
 export function createSc117StrataEngine({ platform = process.platform, arch = process.arch,
@@ -131,9 +155,9 @@ export function createSc117StrataEngine({ platform = process.platform, arch = pr
       fail("sc117_lifecycle_interactive_windows_user_required");
     }
   };
-  const command = (context, args, timeout = 30000) => strataCommand({
+  const command = (context, args, timeout = 30000, allowStaleStatus = false) => strataCommand({
     python: context.prepared.python, entry: context.prepared.entry,
-    cwd: path.dirname(context.prepared.entry), env: context.env, args, timeout, invoke: invokeCommand,
+    cwd: path.dirname(context.prepared.entry), env: context.env, args, timeout, allowStaleStatus, invoke: invokeCommand,
   });
   return {
     async start(runtimeOptions = {}) {
@@ -146,16 +170,10 @@ export function createSc117StrataEngine({ platform = process.platform, arch = pr
           : sc117ServeConfig(prepared.modelRoot, memoryBytes, prepared.expertProfile);
         const env = sc117PythonEnvironment(prepared.strataRoot, randomBytes(32).toString("hex"));
         context = { prepared, env };
-        const before = await command(context, ["runtime", "status", "--profile", PROFILE, "--output", "json"]);
-        if (before.state !== "stopped") fail("sc117_lifecycle_runtime_already_active");
         const configDir = path.join(prepared.modelRoot, "ktk-runtime");
         const configFile = path.join(configDir, "run-config.json");
-        const profiles = await command(context, ["profile", "list", "--output", "json"]);
-        if (!Array.isArray(profiles.profiles)) fail("sc117_lifecycle_profile_inventory_invalid");
-        if (profiles.profiles.some(p => p.id === PROFILE)) {
-          const existing = await command(context, ["profile", "show", PROFILE, "--output", "json"]);
-          if (existing.profile?.source_config !== configFile) fail("sc117_lifecycle_foreign_profile");
-        }
+        const profiles = await prepareSc117RuntimeProfile((args, timeout, allowStaleStatus) =>
+          command(context, args, timeout, allowStaleStatus), configFile);
         let recognizedPrevious = null;
         if (freedomProfile) {
           try {
