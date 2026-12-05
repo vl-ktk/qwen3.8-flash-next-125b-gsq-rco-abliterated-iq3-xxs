@@ -1,3 +1,7 @@
+## 05.12.2026 — .78 candidate CI version assertions
+
+- ALEX tunnel healthy, 4 connections since 21:25:31 UTC; Qwen MCP still refuses eligible linked account. Installed version remains last-recorded .76, no fresh service/model proof. Main d1e676dae3561d32eba7e29c8ca234c55123dcec. PR #172 head 4552ea8b1c19245aed71f2e064a748ffd94a42f2 versioned .78. Edge run 47224700931: 389 pass, 5 fail, 5 skip. Windows run 47224700927: 5/6 jobs passed. Failures due to stale .77 runner path assertion and six test regexes missing retained .77 in .78 allowlists. Correct those exact expectations; no production logic/security changes. Rerun CI before merge. No deployment, no changes to credentials or model.
+
 ## 04.12.2026 — продолжение после Codex: PR #172
 
 - Main d1e676dae3561d32eba7e29c8ca234c55123dcec, PR #171 merged; Windows release .77 workflow 47222271309 succeeded all three jobs. Main Edge 47222271137 failed in local-ai-remote.test.mjs:249 at signed Stage 3 install (updater_unavailable). Catalog still ends at .76; no .77 installation confirmed. Last recorded ALEX .76, rollback .75, MCP Worker v75 722669e3-5725-44e2-a916-01bdfd5a67a1. Current ALEX read-only requests rejected: link_id must identify an eligible linked account.
