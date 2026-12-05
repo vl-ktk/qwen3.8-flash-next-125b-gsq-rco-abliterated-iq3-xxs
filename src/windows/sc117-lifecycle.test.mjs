@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createSc117ManualLifecycle, createSc117StrataEngine } from "./sc117-lifecycle.mjs";
+import { createSc117ManualLifecycle, createSc117StrataEngine, prepareSc117RuntimeProfile } from "./sc117-lifecycle.mjs";
 
 const owned = { ownerId: "a".repeat(32), instanceId: "b".repeat(32) };
 test("Strata SSE preserves split Unicode, parameters, reasoning and exact final text", async () => {
@@ -150,4 +150,45 @@ test("invalid ownership and noninteractive Windows cannot start an engine", asyn
     resolveModelRoot: async () => { throw Error("must not read model"); },
     invokeCommand: async () => { throw Error("must not run"); } });
   await assert.rejects(adapter.start(), /interactive_windows_user_required/);
+});
+
+import { strataCommand } from "./sc117-inference.mjs";
+
+test("recover only the pinned lost-owner runtime before changing its profile", async () => {
+  const profile = "ktk-sc117-iq3xxs", configFile = "C:/KTK/run-config.json";
+  for (const scenario of ["stale", "active", "foreign", "uncertain", "other_error", "still_stale", "cleanup_failed", "stopped"]) {
+    const calls = [];
+    const stale = { schema_version: 1, ok: false, profile, state: "stale", error: "owner_host_lost", exit_code: 6 };
+    const command = (args, timeout, allowStaleStatus = false) => strataCommand({
+      python: "python", entry: "strata", cwd: ".", env: {}, args, timeout, allowStaleStatus,
+      invoke: async (_python, argv) => {
+        const op = argv.slice(1, 3).join(" ");
+        calls.push(op);
+        if (op === "runtime status") {
+          assert.deepEqual(argv.slice(3), ["--profile", profile, "--output", "json"]);
+          if (scenario === "active") return { stdout: JSON.stringify({ schema_version: 1, ok: true, profile, state: "ready" }) };
+          if (scenario === "stopped" || (calls.includes("runtime cleanup") && scenario !== "still_stale"))
+            return { stdout: JSON.stringify({ schema_version: 1, ok: true, profile, state: "stopped" }) };
+          const doc = scenario === "uncertain" ? { ...stale, error: "other" } : stale;
+          throw Object.assign(new Error("private CLI error"), { code: scenario === "other_error" ? 7 : 6, stdout: JSON.stringify(doc) });
+        }
+        if (op === "profile list") return { stdout: JSON.stringify({ schema_version: 1, ok: true, profiles: [{ id: profile }] }) };
+        if (op === "profile show") return { stdout: JSON.stringify({ schema_version: 1, ok: true, profile: { id: profile, source_config: scenario === "foreign" ? "foreign.json" : configFile } }) };
+        if (op === "runtime cleanup") {
+          assert.deepEqual(argv.slice(3), ["--profile", profile, "--output", "json"]);
+          if (scenario === "cleanup_failed") throw Object.assign(new Error("failed"), { code: 6 });
+          return { stdout: JSON.stringify({ schema_version: 1, ok: true, state: "cleaned", ended: [], stuck: [], unverifiable: [], recovered: true, exit_code: 0 }) };
+        }
+        throw Error("unexpected command");
+      }
+    });
+    if (scenario === "stale" || scenario === "stopped") {
+      const result = await prepareSc117RuntimeProfile(command, configFile);
+      assert.equal(result.profiles[0].id, profile);
+      assert.deepEqual(calls, scenario === "stale" ? ["runtime status", "profile list", "profile show", "runtime cleanup", "runtime status"] : ["runtime status", "profile list", "profile show"]);
+    } else {
+      await assert.rejects(prepareSc117RuntimeProfile(command, configFile), /sc117_/);
+      assert.equal(calls.includes("runtime cleanup"), ["still_stale", "cleanup_failed"].includes(scenario), scenario);
+    }
+  }
 });
